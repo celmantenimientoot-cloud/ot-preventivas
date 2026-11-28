@@ -66,6 +66,7 @@ label.f input,label.f select,label.f textarea{border:1px solid #b4c2bd;border-ra
 .lista .row .mono{font-family:monospace;font-weight:700}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{flex:1;min-height:44px;border:0;background:#fff}.seg button[aria-pressed=true]{background:var(--pri);color:#fff;font-weight:600}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.net-err{background:#fdecea;color:#8a1c14;font-size:13px;padding:8px 12px;border-bottom:1px solid #f3b4ad}
 .eq-dist{font-size:22px;font-weight:800;color:#0a6ed1;margin:0 0 6px;letter-spacing:.01em}
 .chips.lado{margin-bottom:6px}.chips.lado button[aria-pressed=true]{background:#1d2d3e;border-color:#1d2d3e;color:#fff}
 .med-q{border-left:4px solid #0a6ed1}.med-q .t{margin-bottom:8px}.med-q .btn{min-height:48px;font-weight:700}.med-q .btn[data-v=si][aria-pressed=true]{background:#107e3e;border-color:#107e3e;color:#fff}.med-q .btn[data-v=no][aria-pressed=true]{background:#e9730c;border-color:#e9730c;color:#fff}
@@ -213,7 +214,10 @@ async function enviar(cuerpo){
   if (j.error) throw new Error(j.error);
   return j;
 }
-const conClave = c => Object.assign({ tablet: E.tablet.id, clave: E.tablet.clave }, c);
+// Cada pedido lleva cuántas cosas tiene sin enviar (JT, 28/11/2026): el sistema avisa si un celular quedó con cosas trabadas
+const pendInfo = () => { const L = E.cola || []; return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, '') }; };
+const conClaveDe = (tab, c) => Object.assign({ tablet: tab.id, clave: tab.clave }, pendInfo(), c);
+const conClave = c => conClaveDe(E.tablet, c);
 async function guardarCatalogo(j){
   E.cat = { ahora: j.ahora, equipos: j.equipos, rutinas: j.rutinas, tipos: j.tipos, motivos: j.motivos || {}, hechos: j.hechos || {}, por: j.por || {}, abiertas: j.abiertas || {}, rondas: j.rondas || null, bomberos: j.bomberos, bajado: ahoraIso(),
     modo: j.modo || '', termo: j.termo || null, deposito: j.deposito || '', corr: j.corr || [], corrCerrar: j.corrCerrar || null, corrCurso: j.corrCurso || null, sup: !!j.sup, ext: j.ext || [] };
@@ -225,7 +229,8 @@ async function guardarCatalogo(j){
 }
 function sinAcceso(e){
   if (!/TABLET_SIN_ACCESO/.test(e.message)) return false;
-  const eraCel = esTec(); E.tablet = null; DB.del('tablet'); E.sesion = null; try { localStorage.removeItem('sesion'); } catch(e){} E.pantalla = eraCel ? 'vincular-tec' : 'vincular';
+  const eraCel = esTec(); if (E.tablet && (E.cola || []).length){ E.tabletVieja = E.tablet; DB.set('tabletVieja', E.tablet); } // lo guardado se sigue mandando
+  E.tablet = null; DB.del('tablet'); E.sesion = null; try { localStorage.removeItem('sesion'); } catch(e){} E.pantalla = eraCel ? 'vincular-tec' : 'vincular';
   E.msg = eraCel ? 'Este celular quedó desvinculado. Volvé a vincularlo con tu tarjeta o tu PIN. Lo que no se envió sigue guardado.'
     : 'Esta tablet quedó desvinculada. Pedile un código nuevo al supervisor. Lo que no se envió sigue guardado.';
   return true;
@@ -236,7 +241,8 @@ async function bajar(){
   catch(e){ if (sinAcceso(e)) dibujar(); else E.errBajar = e.message || String(e); }
 }
 async function sincronizar(manual){
-  if (E.enviando || !E.tablet) return;
+  const tab = E.tablet || E.tabletVieja; // con la vinculación vieja, si lo dieron de baja y le quedó algo (28/11/2026)
+  if (E.enviando || !tab) return;
   E.cola = await DB.cola();
   if (!navigator.onLine){ if (manual) toast('Sin señal: se envía solo cuando vuelva'); return; }
   E.enviando = true; dibujar();
@@ -244,15 +250,16 @@ async function sincronizar(manual){
     while (E.cola.length){
       let lote = []; // un registro con video va solo (pesa ~2 MB); los demás, de a LOTE
       for (const r of E.cola){ if (r.video){ if (!lote.length) lote = [r]; break; } lote.push(r); if (lote.length >= LOTE) break; }
-      const j = await enviar(conClave({ op: 'subir', registros: lote }));
+      const j = await enviar(conClaveDe(tab, { op: 'subir', registros: lote }));
       for (const uid of j.recibidos || []) await DB.quitar(uid);
-      await guardarCatalogo(j);
+      if (tab === E.tablet) await guardarCatalogo(j);
       E.cola = await DB.cola();
+      E.errEnv = (j.errores || []).length ? j.errores[0].msg : '';
       if (!(j.recibidos || []).length) break;
     }
-    if (!E.cola.length) await bajar();
-    if (manual) toast(E.cola.length ? 'Quedan ' + E.cola.length + ' sin enviar' : 'Todo enviado');
-  } catch(e){ if (!sinAcceso(e) && manual) toast('No se pudo enviar: ' + e.message); }
+    if (!E.cola.length){ E.errEnv = ''; if (E.tabletVieja){ E.tabletVieja = null; DB.del('tabletVieja'); } if (E.tablet) await bajar(); }
+    if (manual) toast(E.cola.length ? 'Quedan ' + E.cola.length + ' sin enviar' + (E.errEnv ? ': ' + E.errEnv : '') : 'Todo enviado');
+  } catch(e){ if (!sinAcceso(e)){ E.errEnv = e.message || String(e); if (manual) toast('No se pudo enviar: ' + E.errEnv); } }
   E.enviando = false; dibujar();
 }
 
@@ -704,8 +711,11 @@ function fotoElegida(input){
 function barra(titulo, sub, boton){
   return `<div class="bar"><div class="t"><b>${esc(titulo)}</b><small>${sub}</small></div>${boton || ''}</div>
   <div class="net ${E.online ? 'ok' : ''}"><span>● ${E.online ? (E.enviando ? 'Con señal · enviando…' : 'Con señal') : 'Sin señal · trabajando en ' + (esTec() ? 'el celular' : 'la tablet')}</span>
-  <span>${E.cola.length ? `${E.cola.length} sin enviar${E.online && !E.enviando ? ' · <button data-a="sync">Enviar</button>' : ''}` : 'Todo enviado'}</span></div>`;
+  <span>${E.cola.length ? `${E.cola.length} sin enviar${E.online && !E.enviando ? ' · <button data-a="sync">Enviar</button>' : ''}` : 'Todo enviado'}</span></div>
+  ${E.cola.length && E.errEnv && !E.enviando ? `<div class="net-err" role="alert">⚠ No se pudo enviar: ${esc(String(E.errEnv).slice(0, 140))}. Queda guardado en el celular y se vuelve a intentar solo; si sigue, avisá al supervisor.</div>` : ''}`;
 }
+// Lo que quedó sin enviar en otro celular u otra copia de la app (ícono o navegador): para que no se pierda (28/11/2026)
+const avisoPend = () => E.avisoPend ? `<div class="aviso p-w" role="alert"><b>Ojo: en otro celular o en la otra copia de la app (el ícono o el navegador) te quedaron cosas sin enviar</b> (${esc(E.avisoPend)}). Abrí esa y dejala con señal hasta que diga "Todo enviado". <button class="btn" data-a="pend-ok" style="margin-top:6px">Entendido</button></div>` : '';
 const aviso = () => (E.msg ? `<div class="aviso err" role="alert">${esc(E.msg)}</div>` : '')
   + (E.errBajar && E.tablet ? `<div class="aviso err" role="alert">No se pudo actualizar la lista desde el sistema: ${esc(E.errBajar)}. Avisá al supervisor.</div>` : '');
 // Pie de la pantalla de entrada: de cuándo es la lista y un botón para pedirla ya
@@ -958,6 +968,7 @@ async function vincularTec(cuerpo){
   try {
     const j = await enviar(Object.assign({ op: 'vincular_tec' }, cuerpo));
     E.tablet = j.tablet; await DB.set('tablet', E.tablet);
+    E.avisoPend = (j.otrosPend || []).filter(x => x.n > 0).map(x => x.n + ' sin enviar' + (x.desde ? ' desde el ' + String(x.desde).slice(8, 10) + '/' + String(x.desde).slice(5, 7) + ' ' + String(x.desde).slice(11, 16) : '')).join(' · ');
     await guardarCatalogo(j.termo ? j : await enviar(conClave({ op: 'bajar' }))); // el servidor nuevo ya manda las OT
     const b = E.cat.bomberos[0];
     if (b) iniciarSesion(b); else { E.pantalla = 'login'; dibujar(); }
@@ -1011,7 +1022,7 @@ function vInicioTec(){
       return `<button class="card carpeta" data-a="inst" data-k="${k}" style="border-left:8px solid ${n ? I.col : '#2d8a4e'}">
         <div class="t"><span class="ico">${I.ico}</span> ${I.nom}</div>
         <div class="m">${n ? `<b>${n}</b> OT preventiva${n === 1 ? '' : 's'} por hacer` : '<span class="pill p-ok">✔ Todo hecho</span>'}</div></button>`; };
-    return barra('Hola, ' + E.sesion.nombre, 'Mis OT · ' + esc(E.tablet.ed), '<button data-a="salir">Salir</button>') + `<main>${aviso()}${avisoExt()}
+    return barra('Hola, ' + E.sesion.nombre, 'Mis OT · ' + esc(E.tablet.ed), '<button data-a="salir">Salir</button>') + `<main>${aviso()}${avisoPend()}${avisoIOS()}${avisoExt()}
     <button class="card hist-btn" data-a="h-abrir"><span class="ico">🔎</span><div><div class="t" style="font-size:16px">Historial de equipos</div><div class="m">Correctivos y preventivos · buscá por piso, instalación o equipo</div></div></button>
     ${E.cat.sup ? `<h2 style="margin:14px 0 2px">✔ Supervisor</h2><button class="card carpeta" data-a="ps-abrir" style="border-left:8px solid #0064d9"><div class="t"><span class="ico">🗓️</span> Preventivos · asignar y seguir</div>
       <div class="m">Sin técnico, asignadas y cómo van las que están en curso · necesita señal</div></button>` : ''}
@@ -1889,6 +1900,7 @@ document.addEventListener('click', async ev => {
     try {
       const j = await enviar({ op: 'vincular', codigo: cod });
       E.tablet = j.tablet; await DB.set('tablet', E.tablet);
+    E.avisoPend = (j.otrosPend || []).filter(x => x.n > 0).map(x => x.n + ' sin enviar' + (x.desde ? ' desde el ' + String(x.desde).slice(8, 10) + '/' + String(x.desde).slice(5, 7) + ' ' + String(x.desde).slice(11, 16) : '')).join(' · ');
       await guardarCatalogo(await enviar(conClave({ op: 'bajar' })));
       E.msg = ''; E.pantalla = 'login'; toast('Tablet vinculada');
     } catch(e){ E.msg = e.message; }
@@ -1996,6 +2008,7 @@ document.addEventListener('click', async ev => {
   if (a === 'hq-salir'){ E.qr = null; HQ.datos = null; E.pantalla = 'inicio'; dibujar(); return; }
   if (a === 'hq-reintentar'){ cargarHistorial(); return; }
   if (a === 'sin-acceso'){ sinAccesoEquipo(); return; }
+  if (a === 'pend-ok'){ E.avisoPend = ''; dibujar(); return; }
   if (a === 'med'){ const c = E.ot, b = borrador(c.id); b.med = b.med || {}; b.med[c.parte + '|' + c.eq] = t.dataset.v; DB.set('borradores', E.borr); dibujar(); return; }
   if (a === 'guardar-nomed'){ sinMedidorEquipo(); return; }
   if (a === 'lado'){ E.ladoF = t.dataset.v || ''; const c = E.ot, o = c && T_().ots.find(x => x.id === c.id), ru = o && T_().rutinas[o.rutina];
@@ -2122,6 +2135,7 @@ setInterval(actualizarSola, 120000);
   try { const q = new URLSearchParams(location.search).get('q'); if (q){ E.qr = q.slice(0, 20); history.replaceState(null, '', location.pathname); } } catch(e){}
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); // que el navegador no borre lo guardado
   E.tablet = await DB.get('tablet') || null;
+  E.tabletVieja = await DB.get('tabletVieja') || null;
   E.cat = await DB.get('catalogo') || null;
   E.cola = await DB.cola();
   E.borr = await DB.get('borradores') || {};
