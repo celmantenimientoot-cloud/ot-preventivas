@@ -215,7 +215,11 @@ async function enviar(cuerpo){
   return j;
 }
 // Cada pedido lleva cuántas cosas tiene sin enviar (JT, 28/11/2026): el sistema avisa si un celular quedó con cosas trabadas
-const pendInfo = () => { const L = E.cola || []; return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, '') }; };
+// pendFin/pendOts (JT, 02/12/2026): de lo que queda sin enviar, lo finalizado (OT terminada o control hecho; no empezar/pausar/reanudar) y de qué OT es
+const esMovimiento = r => r.tipo === 'CORR' && r.ev !== 'fin';
+const pendOtDe = r => r.tipo === 'CORR' ? 'OT ' + r.ot : r.tipo === 'TERMO' ? ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'Termomecánica') : r.manga ? 'Manga ' + (r.pos || '') : 'Control ' + (r.tipo || '') + ' ' + (r.pos || '');
+const pendInfo = () => { const L = E.cola || [], F = L.filter(r => !esMovimiento(r));
+  return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, ''), pendFin: F.length, pendOts: [...new Set(F.map(pendOtDe))].join(', ').slice(0, 300) }; };
 const conClaveDe = (tab, c) => Object.assign({ tablet: tab.id, clave: tab.clave }, pendInfo(), c);
 const conClave = c => conClaveDe(E.tablet, c);
 async function guardarCatalogo(j){
