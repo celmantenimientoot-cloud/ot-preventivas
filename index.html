@@ -361,16 +361,28 @@ async function iniciarCamara(alLeer){
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') pararCamara(); else if (E.pantalla) dibujar(); });
 
 /* ---------- sesión del bombero ---------- */
+// PIN o tarjeta recién generados (JT, 03/12/2026, BDA): el celular compara con la lista que tiene guardada. Si no coincide
+// y hay señal, primero trae la lista nueva del servidor y vuelve a probar; recién ahí dice que no sirve.
+async function conListaNueva(prueba){
+  const b = await prueba(); if (b) return b;
+  if (!navigator.onLine || !E.tablet || E.reprobando) return null;
+  E.reprobando = true; E.msg = 'Buscando tu PIN o tarjeta nuevos…'; dibujar();
+  try { await bajar(); } finally { E.reprobando = false; }
+  return await prueba();
+}
 async function entrarConQR(txt){
+  if (E.reprobando) return;
   const p = txt.split('|');
-  const b = p[0] === 'BOMB' && (E.cat.bomberos || []).find(x => x.id === p[1]);
-  if (b && b.qr === await sha256(b.id + ':' + p[2])) return iniciarSesion(b);
+  const b = await conListaNueva(async () => { const x = p[0] === 'BOMB' && (E.cat.bomberos || []).find(y => y.id === p[1]); return x && x.qr === await sha256(x.id + ':' + p[2]) ? x : null; });
+  if (b) return iniciarSesion(b);
   E.msg = 'Esa tarjeta no sirve (dada de baja o reemplazada). Entrá con tu PIN o avisá al supervisor.';
   dibujar();
 }
 async function entrarConPin(){
-  const b = (E.cat.bomberos || []).find(x => x.id === E.bomberoPin);
-  if (b && b.pin === await sha256(b.id + ':' + E.pin)) return iniciarSesion(b);
+  if (E.reprobando) return;
+  const pin = E.pin, id = E.bomberoPin;
+  const b = await conListaNueva(async () => { const x = (E.cat.bomberos || []).find(y => y.id === id); return x && x.pin === await sha256(x.id + ':' + pin) ? x : null; });
+  if (b) return iniciarSesion(b);
   E.pin = ''; E.msg = 'PIN incorrecto.'; dibujar();
 }
 function iniciarSesion(b){
