@@ -1901,6 +1901,31 @@ function dibujar(){
 }
 
 /* ---------- acciones ---------- */
+// Plano: acercar y alejar con dos dedos, como un PDF (JT, 04/12/2026). Con un dedo se mueve y se marca como siempre;
+// el doble toque sigue sin zoom. Mantiene a la vista la zona entre los dedos. Al soltar no se marca ningún punto sin querer.
+(() => {
+  let pz = null;
+  const dist = T => Math.hypot(T[0].clientX - T[1].clientX, T[0].clientY - T[1].clientY);
+  const medio = T => [(T[0].clientX + T[1].clientX) / 2, (T[0].clientY + T[1].clientY) / 2];
+  document.addEventListener('touchstart', ev => {
+    const w = ev.target.closest && ev.target.closest('#plano-w'); if (!w || ev.touches.length !== 2) return;
+    const r = w.getBoundingClientRect(), [mx, my] = medio(ev.touches), pl = w.querySelector('.plano'); if (!pl) return;
+    pz = { w, pl, d0: dist(ev.touches) || 1, z0: E.planoZoom || 3, z: E.planoZoom || 3,
+      fx: (w.scrollLeft + mx - r.left) / w.scrollWidth, fy: (w.scrollTop + my - r.top) / w.scrollHeight };
+    ev.preventDefault();
+  }, { passive: false });
+  document.addEventListener('touchmove', ev => {
+    if (!pz || ev.touches.length !== 2) return; ev.preventDefault();
+    const r = pz.w.getBoundingClientRect(), [mx, my] = medio(ev.touches);
+    pz.z = Math.max(1, Math.min(12, pz.z0 * dist(ev.touches) / pz.d0)); // mismo rango que los botones (1 a 12)
+    pz.pl.style.width = (pz.z * 100).toFixed(1) + '%';
+    pz.w.scrollLeft = pz.fx * pz.w.scrollWidth - (mx - r.left); pz.w.scrollTop = pz.fy * pz.w.scrollHeight - (my - r.top);
+  }, { passive: false });
+  const fin = ev => { if (!pz || ev.touches.length >= 2) return; E.planoZoom = Math.round(pz.z * 10) / 10; E.pinchHasta = Date.now() + 500; pz = null; };
+  document.addEventListener('touchend', fin); document.addEventListener('touchcancel', fin);
+  // el dedo que queda apoyado al terminar el gesto no marca el punto que tiene abajo
+  document.addEventListener('click', ev => { if (Date.now() < (E.pinchHasta || 0) && ev.target.closest && ev.target.closest('#plano-w')) { ev.stopPropagation(); ev.preventDefault(); } }, true);
+})();
 document.addEventListener('click', async ev => {
   const t = ev.target.closest('[data-a]'); if (!t) return;
   const a = t.dataset.a;
