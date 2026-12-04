@@ -1026,8 +1026,8 @@ function rutinasOt(o, ru){
 }
 const etiquetaFrec = ru => ru.def.partes.every(p => p.secciones.every(s => s.items.every(it => it.frec >= 360))) ? 'Anual' : 'Semestral';
 // Carpetas por instalación: si el técnico tiene OT de más de una, primero elige la carpeta
-const INST_TEC = { termo: { nom: 'Termomecánica', ico: '❄️', col: '#2e5a88' }, elec: { nom: 'Eléctrico', ico: '⚡', col: '#b7791f' }, cas: { nom: 'CCTV/CAS · molinetes y portones', ico: '🚧', col: '#6b4fa0' }, sani: { nom: 'Sanitario', ico: '🚰', col: '#1f7a8c' }, comb: { nom: 'Combustible', ico: '⛽', col: '#9a5b13' }, asc: { nom: 'Ascensores', ico: '🛗', col: '#4a5568' }, otra: { nom: 'Otras', ico: '🔧', col: '#5a6b65' } };
-const instOt = o => { const i = String((T_().rutinas[o.rutina] || {}).inst || '').toUpperCase(); return /^TERMOMEC/.test(i) || !i ? 'termo' : /^ELEC/.test(i) ? 'elec' : /CCTV|CAS/.test(i) ? 'cas' : /^SANIT/.test(i) ? 'sani' : /^COMBUST/.test(i) ? 'comb' : /^ASCENS/.test(i) ? 'asc' : 'otra'; };
+const INST_TEC = { termo: { nom: 'Termomecánica', ico: '❄️', col: '#2e5a88' }, elec: { nom: 'Eléctrico', ico: '⚡', col: '#b7791f' }, cas: { nom: 'CCTV/CAS · molinetes y portones', ico: '🚧', col: '#6b4fa0' }, sani: { nom: 'Sanitario', ico: '🚰', col: '#1f7a8c' }, comb: { nom: 'Combustible', ico: '⛽', col: '#9a5b13' }, asc: { nom: 'Ascensores', ico: '🛗', col: '#4a5568' }, reco: { nom: 'Civil · recorrida general', ico: '🚶', col: '#0a7a5a' }, otra: { nom: 'Otras', ico: '🔧', col: '#5a6b65' } };
+const instOt = o => { const i = String((T_().rutinas[o.rutina] || {}).inst || '').toUpperCase(); return /^TERMOMEC/.test(i) || !i ? 'termo' : /^ELEC/.test(i) ? 'elec' : /CCTV|CAS/.test(i) ? 'cas' : /^SANIT/.test(i) ? 'sani' : /^COMBUST/.test(i) ? 'comb' : /^ASCENS/.test(i) ? 'asc' : /^(RECORR|CIVIL)/.test(i) ? 'reco' : 'otra'; };
 function vInicioTec(){
   // Solo carpetas con algo pendiente (supervisor, 18/11/2026): al terminar todo, la carpeta desaparece enseguida
   const todas = T_().ots, insts = Object.keys(INST_TEC).filter(k => todas.some(o => instOt(o) === k && o.estado !== 'hecha'));
@@ -1730,7 +1730,7 @@ function vidListo(ot, blob){
 // ---- Supervisor: asignar OT preventivas desde el celular (JT, 18/11/2026). CEL y CEN separados; sin técnico arriba (resaltadas);
 // las asignadas sin empezar se pueden pasar a otro técnico. Lo empezado se pasa desde el sistema. Necesita señal.
 const PS = { datos: null, ed: '', sel: {}, tecs: [], cargando: false, inst: '' };
-const INST_PS = { TERMOMECANICA: 'Termomecánica', ELECTRICO: 'Eléctrico', 'CCTV/CAS': 'CCTV/CAS', SANITARIO: 'Sanitario', COMBUSTIBLE: 'Combustible', ASCENSORES: 'Ascensores' };
+const INST_PS = { TERMOMECANICA: 'Termomecánica', ELECTRICO: 'Eléctrico', 'CCTV/CAS': 'CCTV/CAS', SANITARIO: 'Sanitario', COMBUSTIBLE: 'Combustible', ASCENSORES: 'Ascensores', RECORRIDA: 'Recorrida general', CIVIL: 'Civil' };
 async function psCargar(cuerpo){
   if (!E.online){ toast('Sin señal: para asignar hace falta conexión'); return; }
   PS.cargando = true; dibujar();
