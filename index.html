@@ -1630,7 +1630,7 @@ async function corrPausa(ev){
   const ot = E.corrOt, motivo = String(E.corrPausaMot || '').trim();
   if (ev === 'pausa' && !motivo){ E.msg = 'Escribí el motivo de la pausa.'; dibujar(); return; }
   await DB.encolar(Object.assign({ uid: nuevoUid(), ts: ahoraIso(), tipo: 'CORR', ev, ot, tec: E.sesion.id }, ev === 'pausa' ? { motivo: motivo.slice(0, 300) } : {}));
-  E.corrPausando = ''; E.corrPausaMot = ''; E.cola = await DB.cola(); E.msg = ''; dibujar(); toast(ev === 'pausa' ? 'OT ' + ot + ' pausada' : 'OT ' + ot + ' reanudada'); sincronizar();
+  corrGuardar(true); E.corrPausando = ''; E.corrPausaMot = ''; E.cola = await DB.cola(); E.msg = ''; dibujar(); toast(ev === 'pausa' ? 'OT ' + ot + ' pausada' : 'OT ' + ot + ' reanudada'); sincronizar();
 }
 async function corrTerminar(){
   const o = CORR().find(x => x.ot === E.corrOt), com = String((E.corrCom || {})[o.ot] || '').trim();
@@ -1640,10 +1640,20 @@ async function corrTerminar(){
   const vb = (E.corrVideo || {})[o.ot], video = vb ? await blobDataUrl(vb.blob) : '';
   await DB.encolar({ uid: nuevoUid(), ts: fin, tipo: 'CORR', ev: 'fin', ot: o.ot, com, foto: E.corrFoto[o.ot] || '', foto2: (E.corrFoto2 || {})[o.ot] || '', video, inicio: ini, fin, min, tec: E.sesion.id });
   if (vb){ URL.revokeObjectURL(vb.url); delete E.corrVideo[o.ot]; }
-  delete E.reloj[o.ot]; delete E.corrFoto[o.ot]; if (E.corrFoto2) delete E.corrFoto2[o.ot]; if (E.corrCom) delete E.corrCom[o.ot]; await DB.set('reloj', E.reloj);
+  delete E.reloj[o.ot]; delete E.corrFoto[o.ot]; if (E.corrFoto2) delete E.corrFoto2[o.ot]; if (E.corrCom) delete E.corrCom[o.ot]; await DB.set('reloj', E.reloj); corrGuardar(true);
   o.st = Object.assign({}, o.st || {}, { estado: 'terminada' }); E.cola = await DB.cola(); E.msg = '';
   E.pantalla = 'corr'; dibujar(); toast('OT ' + o.ot + ' enviada al supervisor'); sincronizar();
 }
+// Borrador del correctivo guardado en el celular (JT, 07/12/2026: un técnico sacó una foto, pausó y al reanudar no estaba).
+// Fotos, "Qué hiciste" y video vivían solo en la memoria de la app: si el celular la cerraba durante la pausa, se perdían.
+// Ahora se guardan al momento y se recuperan al abrir; se borran recién al tocar Terminada.
+let corrBorrT = 0;
+function corrGuardar(ya){ clearTimeout(corrBorrT); const f = () => { const vid = {}; Object.keys(E.corrVideo || {}).forEach(k => { vid[k] = E.corrVideo[k].blob; });
+    DB.set('corrBorr', { foto: E.corrFoto || {}, foto2: E.corrFoto2 || {}, com: E.corrCom || {}, vid }).catch(() => {}); };
+  if (ya) f(); else corrBorrT = setTimeout(f, 400); }
+async function corrRecuperar(){ const b = await DB.get('corrBorr'); if (!b) return;
+  E.corrFoto = b.foto || {}; E.corrFoto2 = b.foto2 || {}; E.corrCom = b.com || {}; E.corrVideo = {};
+  Object.keys(b.vid || {}).forEach(k => { const bl = b.vid[k]; if (bl && bl.size) E.corrVideo[k] = { blob: bl, url: URL.createObjectURL(bl) }; }); }
 // Galería con varias a la vez (JT, 24/11/2026): se toman las que entren hasta 2 fotos; la cámara manda una sola
 function corrFotoElegida(input){
   const ot = E.corrOt, L = [...(input.files || [])]; if (!L.length) return;
@@ -1660,7 +1670,7 @@ function corrFotoElegida(input){
     for (const f of usar){ const d = await achicar(f); if (!d) continue;
       if (!E.corrFoto[ot]) E.corrFoto[ot] = d; else if (!E.corrFoto2[ot]) E.corrFoto2[ot] = d; }
     if (L.length > usar.length) toast('Se cargaron ' + usar.length + ' (máximo 2 fotos por OT)');
-    input.value = ''; dibujar();
+    input.value = ''; corrGuardar(true); dibujar();
   })();
 }
 // ---- Video corto de la correctiva (JT, 17/11/2026): se graba dentro de la app, hasta VID_SEG s, en calidad liviana
@@ -1678,7 +1688,7 @@ function corrVideoGaleria(input){
   E.corrVideo = E.corrVideo || {};
   if (E.corrVideo[ot]) URL.revokeObjectURL(E.corrVideo[ot].url);
   E.corrVideo[ot] = { blob, url: URL.createObjectURL(blob) };
-  dibujar(); toast('Video listo: se envía al tocar Terminada');
+  corrGuardar(true); dibujar(); toast('Video listo: se envía al tocar Terminada');
 }
 const VID = { stream: null, rec: null, partes: [], timer: null, fin: 0 };
 const puedeVideo = () => !!(window.MediaRecorder && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
@@ -1728,7 +1738,7 @@ function vidListo(ot, blob){
   E.corrVideo = E.corrVideo || {};
   if (E.corrVideo[ot]) URL.revokeObjectURL(E.corrVideo[ot].url);
   E.corrVideo[ot] = { blob, url: URL.createObjectURL(blob) };
-  dibujar(); toast('Video listo: se envía al tocar Terminada');
+  corrGuardar(true); dibujar(); toast('Video listo: se envía al tocar Terminada');
 }
 // Supervisor: en curso (para pausar o reanudar, si un técnico le avisa) y las terminadas para cerrar. Necesita señal.
 // ---- Supervisor: asignar OT preventivas desde el celular (JT, 18/11/2026). CEL y CEN separados; sin técnico arriba (resaltadas);
@@ -1931,8 +1941,8 @@ document.addEventListener('click', async ev => {
   const a = t.dataset.a;
   if (a === 'foto-ver'){ abrirVisor(t.dataset.src); return; }
   if (a === 'corr-video'){ vidAbrir(); return; }
-  if (a === 'corr-foto-quitar'){ const ot = E.corrOt; E.corrFoto2 = E.corrFoto2 || {}; if (t.dataset.i === '0'){ E.corrFoto[ot] = E.corrFoto2[ot] || ''; } delete E.corrFoto2[ot]; if (!E.corrFoto[ot]) delete E.corrFoto[ot]; dibujar(); return; }
-  if (a === 'corr-video-quitar'){ const v = (E.corrVideo || {})[E.corrOt]; if (v && confirm('¿Quitar el video?')){ URL.revokeObjectURL(v.url); delete E.corrVideo[E.corrOt]; dibujar(); } return; }
+  if (a === 'corr-foto-quitar'){ const ot = E.corrOt; E.corrFoto2 = E.corrFoto2 || {}; if (t.dataset.i === '0'){ E.corrFoto[ot] = E.corrFoto2[ot] || ''; } delete E.corrFoto2[ot]; if (!E.corrFoto[ot]) delete E.corrFoto[ot]; corrGuardar(true); dibujar(); return; }
+  if (a === 'corr-video-quitar'){ const v = (E.corrVideo || {})[E.corrOt]; if (v && confirm('¿Quitar el video?')){ URL.revokeObjectURL(v.url); delete E.corrVideo[E.corrOt]; corrGuardar(true); dibujar(); } return; }
   if (a === 'gv-grabar'){ vidGrabar(); return; }
   if (a === 'gv-parar'){ vidParar(); return; }
   if (a === 'gv-cancelar'){ vidSalir(); return; }
@@ -2121,7 +2131,7 @@ document.addEventListener('input', ev => {
   const el = ev.target;
   if (el.dataset.tk){ const r = borrador(E.ot.id).resp; r[el.dataset.tk] = Object.assign(r[el.dataset.tk] || {}, { [el.dataset.f]: el.value }); guardarBorrador(); actualizarProgresoOt(); return; }
   if (el.id === 'ot-obs'){ borrador(E.ot.id).obs = el.value; guardarBorrador(); return; }
-  if (el.id === 'corr-com'){ (E.corrCom = E.corrCom || {})[E.corrOt] = el.value; return; }
+  if (el.id === 'corr-com'){ (E.corrCom = E.corrCom || {})[E.corrOt] = el.value; corrGuardar(); return; }
   if (el.id === 'corr-pausa-mot'){ E.corrPausaMot = el.value; const b = document.getElementById('corr-pausa-ok'); if (b) b.disabled = !el.value.trim(); return; } // sin motivo, no se puede pausar
   if (el.id === 'eq-obs'){ const b = borrador(E.ot.id); (b.obsEq = b.obsEq || {})[E.ot.parte + '|' + E.ot.eq] = el.value; guardarBorrador(); return; }
   if (el.id === 'ent-motivo'){ E.entMotivo = el.value; const b = document.querySelector('[data-a="entregar-ok"]'); if (b) b.disabled = el.value.trim().length < 3 || !E.online; return; }
@@ -2185,6 +2195,7 @@ setInterval(actualizarSola, 120000);
   E.cola = await DB.cola();
   E.borr = await DB.get('borradores') || {};
   E.reloj = await DB.get('reloj') || {}; E.vistas = await DB.get('vistas') || {};
+  try { await corrRecuperar(); } catch(e){}
   try { E.sesion = JSON.parse(sessionStorage.getItem('sesion') || (esTec() ? localStorage.getItem('sesion') : null)); } catch(e){}
   if (!E.tablet || !E.cat){ E.pantalla = E.tablet && E.tablet.tipo !== 'cel' ? 'vincular' : 'vincular-tec'; dibujar(); return; }
   if (E.sesion && !(E.cat.bomberos || []).some(b => b.id === E.sesion.id)) E.sesion = null;
@@ -2192,7 +2203,7 @@ setInterval(actualizarSola, 120000);
   dibujar();
   sincronizar().then(bajar).then(dibujar);
 })();
-window.__E = E; window.__app = { abrirControl, entrarConQR, dibujar, DB, cargarHistorial }; // para las pruebas
+window.__E = E; window.__app = { abrirControl, entrarConQR, dibujar, DB, cargarHistorial, corrGuardar }; // para las pruebas
 })();
 </script>
 </body></html>
