@@ -916,6 +916,9 @@ function vControl(){
    Lo que carga queda en el celular (borrador) hasta "Terminar OT"; ahí se encola y se envía cuando hay señal. */
 const esTec = () => !!(E.tablet && E.tablet.tipo === 'cel');
 const T_ = () => (E.cat && E.cat.termo) || { ots: [], rutinas: {}, abiertas: {} };
+// Recorrida diaria: solo la de hoy (JT, 09/12/2026). La de un día que pasó ya no aplica y no se muestra, aunque el celular
+// no haya tenido señal para bajar la lista nueva (el servidor tampoco la manda)
+const otVigente = o => { const m = String(o.id || '').match(/\|RG-[^|]*\|(\d{4}-\d{2}-\d{2})$/); return !m || m[1] === hoyIso(); };
 // Mensuales siempre; las especiales, semestrales y anuales solo si el plan las marca esa semana para ese equipo
 // (ot.tipos: amarillo E, azul S, naranja A, lo calcula el servidor con el color del plan). Sin dato, la regla de antes.
 const tocaTarea = (ru, ot, tipo) => it => { const f = Number(it.frec) || 30; if (ru.sem || f <= 31) return true; if (!tipo) return ot.anual || f < 360; if (ot.anual || tipo === 'A') return true; return f >= 330 ? false : f >= 170 ? tipo === 'S' : tipo === 'E'; };
@@ -1034,7 +1037,7 @@ const INST_TEC = { termo: { nom: 'Termomecánica', ico: '❄️', col: '#2e5a88'
 const instOt = o => { const i = String((T_().rutinas[o.rutina] || {}).inst || '').toUpperCase(); return /^TERMOMEC/.test(i) || !i ? 'termo' : /^ELEC/.test(i) ? 'elec' : /CCTV|CAS/.test(i) ? 'cas' : /^SANIT/.test(i) ? 'sani' : /^COMBUST/.test(i) ? 'comb' : /^ASCENS/.test(i) ? 'asc' : /^(RECORR|CIVIL)/.test(i) ? 'reco' : 'otra'; };
 function vInicioTec(){
   // Solo carpetas con algo pendiente (supervisor, 18/11/2026): al terminar todo, la carpeta desaparece enseguida
-  const todas = T_().ots, insts = Object.keys(INST_TEC).filter(k => todas.some(o => instOt(o) === k && o.estado !== 'hecha'));
+  const todas = T_().ots.filter(otVigente), insts = Object.keys(INST_TEC).filter(k => todas.some(o => instOt(o) === k && o.estado !== 'hecha'));
   // Carpetas siempre (11/11/2026, JT): aunque tenga OT de una sola instalación, primero la carpeta (antes, con una sola,
   // iba directo a la lista y parecía que las carpetas habían desaparecido)
   if (!insts.includes(E.inst)) {
