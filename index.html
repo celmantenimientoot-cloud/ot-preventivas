@@ -739,7 +739,7 @@ const pieLista = () => `<p class="o">Lista del ${E.cat && E.cat.bajado ? fmtD(E.
 function vVincular(){
   return `<div class="bar"><div class="t"><b>OT de mantenimiento</b><small>Tablet de bomberos</small></div><button data-a="vinc-tec">‹ Volver</button></div><main>
   <h2>Vincular esta tablet</h2>
-  <p>Pedile al supervisor un código en el mini ERP (Mantenimiento preventivo › App de preventivos › Tablets) y escribilo acá. Se hace una sola vez y necesita señal.</p>
+  <p>Pedile al supervisor un código en el ERP de Mantenimiento (Mantenimiento preventivo › App de preventivos › Tablets) y escribilo acá. Se hace una sola vez y necesita señal.</p>
   ${aviso()}
   <label class="f">Código de 6 letras<input id="v-cod" maxlength="6" autocomplete="off" autocapitalize="characters" style="text-transform:uppercase;font-size:24px;letter-spacing:4px;text-align:center"></label>
   <button class="big" data-a="vincular" ${E.online ? '' : 'disabled'}>${E.online ? 'VINCULAR' : 'Sin señal: buscá un lugar con internet'}</button>
@@ -757,7 +757,7 @@ function vLogin(){
   : `<div class="cam"><video id="video" playsinline muted></video><div class="marco"></div><span id="cam-aviso">Escaneá tu tarjeta de bombero</span></div>
     <div class="o">— o, si no tenés la tarjeta —</div>
     <label class="f">Bombero<select id="l-bomb"><option value="">Elegí tu nombre…</option>${B.map(b => `<option value="${esc(b.id)}">${esc(b.nombre)}</option>`).join('')}</select></label>
-    ${B.length ? '' : '<div class="aviso err">No hay bomberos cargados para esta tablet. El supervisor los da de alta en el mini ERP: aparecen solos cuando la tablet tiene señal.</div>'}`}
+    ${B.length ? '' : '<div class="aviso err">No hay bomberos cargados para esta tablet. El supervisor los da de alta en el ERP de Mantenimiento: aparecen solos cuando la tablet tiene señal.</div>'}`}
   ${pieLista()}
   <p class="o">La sesión se cierra sola tras ${MIN_INACTIVO} min sin uso.</p></main>`;
 }
