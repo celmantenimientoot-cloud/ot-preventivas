@@ -88,7 +88,7 @@ label.f input,label.f select,label.f textarea{border:1px solid #b4c2bd;border-ra
 #visor .vz img{max-width:100%;max-height:100%;object-fit:contain}
 #visor .vz.zoom{display:block}
 #visor .vz.zoom img{max-width:none;max-height:none;width:250%}
-.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#14201c;color:#fff;padding:11px 16px;border-radius:10px;font-size:15px;z-index:9;max-width:92vw}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:#14201c;color:#fff;padding:11px 16px;border-radius:10px;font-size:15px;z-index:9;max-width:92vw;pointer-events:none}
 button.card{font:inherit;color:inherit}
 .hist-btn{display:flex;gap:12px;align-items:center;text-align:left;width:100%;cursor:pointer;border:2px solid var(--pri);background:var(--ok-soft)} .hist-btn .ico{font-size:26px}
 .h-eq{width:100%;margin:8px 0 2px;border-color:var(--pri);color:var(--pri);font-weight:600}
@@ -217,7 +217,7 @@ async function enviar(cuerpo){
 // Cada pedido lleva cuántas cosas tiene sin enviar (JT, 28/11/2026): el sistema avisa si un celular quedó con cosas trabadas
 // pendFin/pendOts (JT, 02/12/2026): de lo que queda sin enviar, lo finalizado (OT terminada o control hecho; no empezar/pausar/reanudar) y de qué OT es
 const esMovimiento = r => r.tipo === 'CORR' && r.ev !== 'fin';
-const pendOtDe = r => r.tipo === 'CORR' ? 'OT ' + r.ot : r.tipo === 'TERMO' ? ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'Termomecánica') : r.manga ? 'Manga ' + (r.pos || '') : 'Control ' + (r.tipo || '') + ' ' + (r.pos || '');
+const pendOtDe = r => r.tipo === 'CORR' ? 'OT ' + r.ot : r.tipo === 'OBSX' ? 'Observación de ' + ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'la recorrida') : r.tipo === 'TERMO' ? ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'Termomecánica') : r.manga ? 'Manga ' + (r.pos || '') : 'Control ' + (r.tipo || '') + ' ' + (r.pos || '');
 const pendInfo = () => { const L = E.cola || [], F = L.filter(r => !esMovimiento(r));
   return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, ''), pendFin: F.length, pendOts: [...new Set(F.map(pendOtDe))].join(', ').slice(0, 300) }; };
 const conClaveDe = (tab, c) => Object.assign({ tablet: tab.id, clave: tab.clave }, pendInfo(), c);
@@ -1198,7 +1198,28 @@ function vOt(){
   ${aviso()}
   ${cerrado ? '' : sinMedQ ? (med === 'no' ? `<button class="big" data-a="guardar-nomed">GUARDAR: NO TIENE MEDIDOR</button>` : `<button class="big" disabled>Primero respondé si tiene medidor</button>`) : `<button class="big" id="ot-guardar" data-a="guardar-eq" ${listo ? '' : 'disabled'}>${listo ? 'GUARDAR ESTE EQUIPO' : `Guardar este equipo (faltan ${nE - hE} tareas)`}</button>
     <button class="btn" data-a="sin-acceso" style="width:100%;margin-top:8px">🚫 Sin acceso a este equipo</button>`}
-  <p class="o">${h} de ${t} equipos guardados · la OT se cierra sola cuando están todos</p></main>`;
+  <p class="o">${h} de ${t} equipos guardados · la OT se cierra sola cuando están todos</p>
+  ${otrasObsCard(o, b)}</main>`;
+}
+// Otras observaciones (JT, 10/12/2026): en cualquier momento de la recorrida, una por una con "+ Otra". Cada una sale sola a la
+// bandeja (una OT por observación), en vez de un renglón con muchas juntas. Se guardan en el celular y se envían con señal.
+function otrasObsCard(o, b){
+  if (!/^RG-/.test(o.rutina || '')) return '';
+  const L = b.otras || [], enCola = uid => (E.cola || []).some(r => r.uid === uid), abierta = E.otraAbierta === o.id;
+  return `<div class="card" style="margin-top:14px;border-left:6px solid #0064d9">
+    <div class="t">📝 Otras observaciones de la recorrida</div>
+    <p class="m" style="margin:2px 0 8px">Cada observación va aparte y se convierte en su propia OT. Anotá una, tocá <b>Agregar</b>; si encontrás otra, tocá <b>+ Otra</b>.</p>
+    ${L.map((x, i) => `<div class="it2" style="display:flex;gap:8px;align-items:flex-start"><b style="min-width:22px">${i + 1}.</b><div style="flex:1">${esc(x.texto)}<div class="m">${esc(String(x.ts).slice(11, 16))} · ${enCola(x.uid) ? '⏳ se envía con señal' : '✔ enviada'}</div></div></div>`).join('')}
+    ${abierta ? `<label class="f" style="margin-top:6px">Observación ${L.length + 1}<textarea id="otra-obs" rows="3" maxlength="500" placeholder="Ej.: piso 12, baño damas: pérdida en canilla">${esc(E.otraTxt || '')}</textarea></label>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn" data-a="otra-no" style="flex:1">Cancelar</button><button class="btn" id="otra-ok" data-a="otra-ok" style="flex:1;background:#0064d9;color:#fff;border-color:#0064d9" ${String(E.otraTxt || '').trim() ? '' : 'disabled'}>Agregar</button></div>`
+    : `<button class="btn" data-a="otra-abrir" style="width:100%;margin-top:6px">${L.length ? '+ Otra observación' : '+ Agregar una observación'}</button>`}</div>`;
+}
+async function otraObsAgregar(){
+  const o = T_().ots.find(x => x.id === E.ot.id), texto = String(E.otraTxt || '').trim().slice(0, 500); if (!o || !texto) return;
+  const b = borrador(o.id), x = { uid: nuevoUid(), texto, ts: ahoraIso() };
+  (b.otras = b.otras || []).push(x); await DB.set('borradores', E.borr);
+  await DB.encolar({ uid: x.uid, ts: x.ts, tipo: 'OBSX', otsem: o.id, texto, tec: E.sesion.id });
+  E.otraAbierta = ''; E.otraTxt = ''; E.cola = await DB.cola(); dibujar(); toast('Observación ' + b.otras.length + ' agregada'); sincronizar();
 }
 /* ---------- plano (ej. ensayo de iluminación de cocheras): se toca cada punto y se elige cómo está ----------
    Códigos como en el plano de papel: ✓ OK · ☒ sin funcionar · 1 efecto estrobo · 2 suelta / mal calzada · 3 faltan piezas · 4 no instalado */
@@ -1997,6 +2018,9 @@ document.addEventListener('click', async ev => {
   if (a === 'corr-lista'){ E.pantalla = 'corr'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'corr-volver'){ E.pantalla = 'inicio'; E.inst = ''; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'corr-ot'){ E.corrOt = t.dataset.ot; E.ptFallaI = 0; E.vistas[E.corrOt] = 1; DB.set('vistas', E.vistas); E.pantalla = 'corrOt'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
+  if (a === 'otra-abrir'){ E.otraAbierta = E.ot.id; E.otraTxt = ''; dibujar(); setTimeout(() => { const x = document.getElementById('otra-obs'); if (x){ x.focus(); x.scrollIntoView({ block: 'center' }); } }, 50); return; }
+  if (a === 'otra-no'){ E.otraAbierta = ''; E.otraTxt = ''; dibujar(); return; }
+  if (a === 'otra-ok'){ otraObsAgregar(); return; }
   if (a === 'corr-empezar'){ corrEmpezar(); return; }
   if (a === 'corr-cambiar'){ corrCambiar(t.dataset.ev); return; }
   if (a === 'corr-ir'){ E.corrOt = t.dataset.ot; E.ptFallaI = 0; E.corrPausando = ''; dibujar(); window.scrollTo(0, 0); return; }
@@ -2156,6 +2180,7 @@ document.addEventListener('input', ev => {
   const el = ev.target;
   if (el.dataset.tk){ const r = borrador(E.ot.id).resp; r[el.dataset.tk] = Object.assign(r[el.dataset.tk] || {}, { [el.dataset.f]: el.value }); guardarBorrador(); actualizarProgresoOt(); return; }
   if (el.id === 'ot-obs'){ borrador(E.ot.id).obs = el.value; guardarBorrador(); return; }
+  if (el.id === 'otra-obs'){ E.otraTxt = el.value; const k = document.getElementById('otra-ok'); if (k) k.disabled = !el.value.trim(); return; }
   if (el.id === 'corr-com'){ (E.corrCom = E.corrCom || {})[E.corrOt] = el.value; corrGuardar(); return; }
   if (el.id === 'sup-min'){ (E.supMin = E.supMin || {})[E.supOt] = el.value; el.classList.toggle('falta', !String(el.value).trim()); return; }
   if (el.id === 'corr-pausa-mot'){ E.corrPausaMot = el.value; const b = document.getElementById('corr-pausa-ok'); if (b) b.disabled = !el.value.trim(); return; } // sin motivo, no se puede pausar
