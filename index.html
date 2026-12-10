@@ -202,6 +202,13 @@ const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'o
 const nombreQ = (iso, tipo) => (MENSUAL[tipo] ? 'mes de' : (Number(iso.slice(8, 10)) <= 15 ? '1ª' : '2ª') + ' quincena') + ' ' + MESES[Number(iso.slice(5, 7)) - 1];
 const diasHasta = iso => iso ? Math.round((new Date(iso + 'T00:00:00') - new Date(hoyIso() + 'T00:00:00')) / 86400000) : null;
 async function sha256(t){ const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)); return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join(''); }
+// Sin emojis ni símbolos en las OT (JT, 10/12/2026): se borran apenas se escriben (también al pegar) y se avisa una vez
+const SIMBOLOS = /[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0E}\u{FE0F}\u{200D}\u{20E3}]/gu;
+document.addEventListener('input', ev => { const el = ev.target;
+  if (!el || !(el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && /^(text|search|)$/.test(el.type || '')))) return;
+  const v = el.value, n = v.replace(SIMBOLOS, ''); if (n === v) return;
+  const pos = Math.max(0, (el.selectionStart || n.length) - (v.length - n.length)); el.value = n; try { el.setSelectionRange(pos, pos); } catch(e){}
+  toast('No se pueden poner emojis ni símbolos en las OT'); }, true); // antes que los demás: el borrador ya guarda el texto limpio
 function toast(t){ let el = document.querySelector('.toast'); if (!el){ el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); } el.textContent = t; clearTimeout(toast.t); toast.t = setTimeout(() => el.remove(), 3000); }
 
 /* ---------- servidor ---------- */
