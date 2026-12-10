@@ -539,10 +539,11 @@ const depRecargar = e => esDep(e) && e.estadoPos === 'recargar';
 const depFuera = e => depVacia(e) || depRecargar(e); // no se controlan ni se usan para reponer
 const depT_ = () => equiposDe('EXT').some(esDep);
 const vencidoExt = e => ['vtoCarga', 'vtoPH', 'vtoExt'].some(k => diasHasta(e[k]) != null && diasHasta(e[k]) < 0);
+const idRepetido = (id, menos) => { const v = String(id || '').trim().toUpperCase(); if (!v) return null; return equiposDe('EXT').find(e => !(menos || []).includes(e.pos) && String(e.ident || '').trim().toUpperCase() === v) || null; };
 const depDisponibles = (menos) => equiposDe('EXT').filter(e => esDep(e) && !depFuera(e) && e.ident && e.pos !== menos);
 function depLocal(r){
   const eqs = (E.cat && E.cat.equipos) || [], fecha = fmtD(String(r.ts || ahoraIso()).slice(0, 10));
-  if (r.deposito){ const eq = eqs.find(e => e.tipo === 'EXT' && e.pos === r.pos); if (eq){ DATOS_EXT.forEach(k => { eq[k] = String(r.deposito[k] || '').trim(); }); eq.estadoPos = ''; eq.nota = 'Cargado el ' + fecha; } }
+  if (r.deposito){ const eq = eqs.find(e => e.tipo === 'EXT' && e.pos === r.pos); if (eq){ DATOS_EXT.forEach(k => { eq[k] = String(r.deposito[k] || '').trim(); }); eq.estadoPos = r.deposito.recargar ? 'recargar' : ''; eq.nota = (r.deposito.recargar ? 'Datos corregidos el ' : 'Cargado el ') + fecha; } }
   if (r.cambio && r.cambio.reemplazo && r.tipo === 'EXT'){
     // El que se colocó sale del depósito (si se eligió de la lista); el retirado se guarda ahí (o en la primera vacía), A RECARGAR
     const eq = eqs.find(e => e.tipo === 'EXT' && e.pos === r.pos), ret = r.cambio.retirado || {};
@@ -558,9 +559,10 @@ function depLocal(r){
 async function guardarDeposito(){
   const c = E.control, d = c.deposito;
   if (!String(d.ident || '').trim()){ E.msg = 'Escribí el ID del extintor.'; dibujar(); return; }
-  if (!d.vtoCarga){ E.msg = 'Completá el vencimiento de la carga.'; dibujar(); return; }
+  if (!d.vtoCarga && !d.corregir){ E.msg = 'Completá el vencimiento de la carga.'; dibujar(); return; }
+  const rep = idRepetido(d.ident, [c.eq.pos]); if (rep){ E.msg = 'El ID ' + String(d.ident).trim() + ' ya está en la posición ' + rep.pos + '. Revisá la etiqueta: no puede haber dos extintores con el mismo ID.'; dibujar(); return; }
   const r = { uid: E.tablet.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), ts: ahoraIso(), tipo: 'EXT', pos: c.eq.pos,
-    bombero: E.sesion.id, resp: {}, deposito: Object.fromEntries(DATOS_EXT.map(k => [k, String(d[k] || '').trim()])) };
+    bombero: E.sesion.id, resp: {}, deposito: Object.assign(Object.fromEntries(DATOS_EXT.map(k => [k, String(d[k] || '').trim()])), d.corregir ? { recargar: true } : {}) };
   await DB.encolar(r);
   depLocal(r); await DB.set('catalogo', E.cat);
   E.cola = await DB.cola();
@@ -572,12 +574,12 @@ function vDeposito(){
   const c = E.control, e = c.eq, d = c.deposito;
   const campos = [['ident', 'ID del extintor'], ['clase', 'Tipo (ABC, CO2…)'], ['peso', 'Peso (ej.: 5kg)'], ['vtoCarga', 'Vence la carga', 'date'], ['vtoPH', 'Vence la prueba hidráulica', 'date'], ['vtoExt', 'Vence el extintor', 'date']];
   return barra('Depósito ' + e.pos, esc(e.piso) + ' · ' + esc(e.ubic), '<button data-a="cancelar">Cancelar</button>') + `<main>
-  <div class="card"><div class="t">Extintor que vuelve al depósito</div>
-    <div class="m">Copiá los datos de la etiqueta del extintor que trajo DENAPOLI.${depRecargar(e) ? ' Vienen los del que se llevaron: si trajeron otro extintor, cambiá el ID.' : ''}</div>
+  <div class="card"><div class="t">${d.corregir ? 'Extintor guardado A RECARGAR: corregir sus datos' : 'Extintor que vuelve al depósito'}</div>
+    <div class="m">${d.corregir ? 'Copiá los datos de la etiqueta del extintor que está guardado acá, esperando a DENAPOLI. Sigue A RECARGAR.' : 'Copiá los datos de la etiqueta del extintor que trajo DENAPOLI.' + (depRecargar(e) ? ' Vienen los del que se llevaron: si trajeron otro extintor, cambiá el ID.' : '')}</div>
     <div class="grid2" style="margin-top:8px">${campos.map(([k, l, t]) => `<label class="f">${l}<input data-dep="${k}" id="dep-${k}" type="${t || 'text'}" value="${esc(d[k] || '')}"></label>`).join('')}</div></div>
   ${aviso()}
   <button class="btn" data-a="dep-no">Volver</button>
-  <button class="big" data-a="dep-ok">GUARDAR EXTINTOR EN EL DEPÓSITO</button></main>`;
+  <button class="big" data-a="dep-ok">${d.corregir ? 'GUARDAR LOS DATOS (SIGUE A RECARGAR)' : 'GUARDAR EXTINTOR EN EL DEPÓSITO'}</button></main>`;
 }
 
 /* ---------- entregar la recorrida incompleta (el bombero, con el motivo) ---------- */
@@ -632,6 +634,9 @@ async function guardarControl(){
     if (faltan.length){ E.msg = 'Falta responder: ' + faltan.map(x => x[1]).join(', ') + '.'; dibujar(); return; }
     if (c.cambio && c.reemplazo && !c.cambio.motivo){ E.msg = 'Elegí el motivo del reemplazo.'; dibujar(); return; }
     if (c.cambio && c.reemplazo && !String(c.cambio.ident || '').trim()){ E.msg = 'Completá el ID nuevo o cancelá el cambio.'; dibujar(); return; }
+    // ID repetido (JT, 10/12/2026): el ID nuevo no puede estar en otra posición (salvo la del depósito de donde sale)
+    const nid = c.cambio && String(c.cambio.ident || '').trim(), rep = c.eq.tipo === 'EXT' && nid && nid !== String(c.eq.ident || '').trim() ? idRepetido(nid, [c.eq.pos, c.cambio.desde]) : null;
+    if (rep){ E.msg = 'El ID ' + nid + ' ya está en la posición ' + rep.pos + (depRecargar(rep) ? ' (depósito, A RECARGAR)' : '') + '. Revisá la etiqueta: no puede haber dos extintores con el mismo ID.' + (esDep(rep) ? ' Si en el depósito hay otro extintor, corregilo primero desde esa posición.' : ''); dibujar(); return; }
   }
   if (c.cambio && c.reemplazo) c.cambio.retirado = Object.fromEntries(DATOS_EXT.map(k => [k, c.eq[k] || '']));
   const r = { uid: E.tablet.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), ts: ahoraIso(), tipo: c.eq.tipo, pos: c.eq.pos,
@@ -857,6 +862,7 @@ function vControl(){
     return barra('Depósito ' + e.pos, esc(e.piso) + ' · ' + esc(e.ubic), '<button data-a="cancelar">Cancelar</button>') + `<main>
     ${fichaEquipo(e)}
     <div class="card"><div class="m">${depRecargar(e) ? 'Acá está guardado el extintor retirado, esperando que DENAPOLI lo recargue.' : 'Esta posición del depósito está vacía.'} No hace falta controlarla.</div></div>
+    ${depRecargar(e) ? '<button class="btn" data-a="dep-corregir" style="width:100%;margin-bottom:10px">✏️ El extintor guardado acá es otro: corregir sus datos</button>' : ''}
     <button class="big" data-a="dep-cargar">VOLVIÓ DE DENAPOLI: CARGAR EXTINTOR</button></main>`;
   }
   const c = E.control, e = c.eq, rut = rutDe(e), ya = hechosDe(e.tipo)[e.pos];
@@ -2166,6 +2172,7 @@ document.addEventListener('click', async ev => {
   if (a === 'dep-otro'){ Object.assign(E.control.cambio, Object.fromEntries(DATOS_EXT.map(k => [k, ''])), { desde: '' }); dibujar(); return; }
   if (a === 'dep-cargar'){ const e = E.control.eq; E.control.deposito = depRecargar(e) ? { ident: e.ident, clase: e.clase, peso: e.peso } : {}; E.msg = ''; dibujar(); return; }
   if (a === 'dep-no'){ E.control.deposito = null; E.msg = ''; dibujar(); return; }
+  if (a === 'dep-corregir'){ const e = E.control.eq; E.control.deposito = Object.assign(Object.fromEntries(DATOS_EXT.map(k => [k, e[k] || ''])), { corregir: true }); E.msg = ''; dibujar(); return; }
   if (a === 'dep-ok'){ guardarDeposito(); return; }
   if (a === 'tipo'){ E.tipo = t.dataset.t; dibujar(); return; }
   if (a === 'elegir'){ abrirControl(t.dataset.pos, t.dataset.t); return; }
