@@ -260,7 +260,7 @@ async function sincronizar(manual){
   try {
     while (E.cola.length){
       let lote = []; // un registro con video va solo (pesa ~2 MB); los demás, de a LOTE
-      for (const r of E.cola){ if (r.video){ if (!lote.length) lote = [r]; break; } lote.push(r); if (lote.length >= LOTE) break; }
+      for (const r of E.cola){ if (r.video || (r.fotos && Object.keys(r.fotos).length)){ if (!lote.length) lote = [r]; break; } lote.push(r); if (lote.length >= LOTE) break; }
       const j = await enviar(conClaveDe(tab, { op: 'subir', registros: lote }));
       for (const uid of j.recibidos || []) await DB.quitar(uid);
       if (tab === E.tablet) await guardarCatalogo(j);
@@ -1143,7 +1143,7 @@ function vOt(){
   const c = E.ot, o = T_().ots.find(x => x.id === c.id), ru = o && T_().rutinas[o.rutina];
   if (!o || !ru){ E.pantalla = 'inicio'; return vInicioTec(); }
   if (esVinc(o, c.parte, c.eq)){ let s0 = null; ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && !esVinc(o, pi, ei)) s0 = [pi, ei]; })); if (s0){ c.parte = s0[0]; c.eq = s0[1]; } }
-  const b = borrador(o.id), toca = tocaEq(ru, o, c.parte, c.eq), p = ru.def.partes[c.parte], e = p.equipos[c.eq];
+  const b = borrador(o.id), toca = tocaEq(ru, o, c.parte, c.eq), p = ru.def.partes[c.parte], e = p.equipos[c.eq], conFoto = /^RG-/.test(o.rutina || ''); // recorrida general: foto en cada tarea (JT, 11/12/2026)
   const por = o.estado === 'hecha' ? (guardadoPor(o, c.parte, c.eq) || 'la OT ya está hecha') : guardadoPor(o, c.parte, c.eq), cerrado = !!por;
   const [h, t] = avanceOt(o), ab = T_().abiertas;
   // x: texto o [principal, aclaración] (equipos: el código del plan y abajo el nombre)
@@ -1176,7 +1176,7 @@ function vOt(){
       html += `<div class="it2"><div class="fila"><span>${esc(it.t)}${frecTag(it.frec)}${it.nota ? `<br><span class="m">${esc(it.nota)}</span>` : ''}${it.max && parseFloat(String(v.val || '').replace(',', '.')) > it.max ? `<br><span class="pill p-b">Supera ${it.max} ${esc(it.u || '')}</span>` : ''}${abierta ? `<br><span class="pill p-w">Ya informado: ${esc(abierta)}</span>` : ''}</span>
         <span class="sn"><button class="si" data-a="tr" data-k="${k}" data-v="si" aria-pressed="${v.e === 'si'}" aria-label="Sin observación">✔</button><button class="no" data-a="tr" data-k="${k}" data-v="no" aria-pressed="${v.e === 'no'}" aria-label="Con observación">✖</button><button class="nc" data-a="tr" data-k="${k}" data-v="nc" aria-pressed="${v.e === 'nc'}" aria-label="No aplica: la tarea no existe en este equipo">N/A</button></span></div>
         ${it.med && v.e !== 'nc' ? `<div class="med">${(it.rst ? ['r', 's', 't'] : ['val']).map((f, i) => `<label>${f === 'val' ? (it.u ? 'Valor (' + esc(it.u) + ')' : 'Valor') : esc((it.rot || ['R', 'S', 'T'])[i])}<input inputmode="decimal" data-tk="${k}" data-f="${f}" value="${esc(v[f] || '')}"></label>`).join('')}</div>` : ''}
-        ${v.e === 'no' || v.e === 'nc' ? `<textarea data-tk="${k}" data-f="obs" rows="2" maxlength="300" placeholder="${v.e === 'nc' ? '¿Por qué no aplica? (opcional, ej.: tiene un solo motor)' : '¿Qué observaste? (obligatorio)'}">${esc(v.obs || '')}</textarea>` : ''}</div>`;
+        ${v.e === 'no' || v.e === 'nc' ? `<textarea data-tk="${k}" data-f="obs" rows="2" maxlength="300" placeholder="${v.e === 'nc' ? '¿Por qué no aplica? (opcional, ej.: tiene un solo motor)' : '¿Qué observaste? (obligatorio)'}">${esc(v.obs || '')}</textarea>` : ''}${conFoto ? fotosTarea(k, v) : ''}</div>`;
     });
   });
   const exc = ((e || {}).excluir) || [], anuales = ru.sem || o.anual ? [] : p.secciones.flatMap(s => s.items).filter(it => it.frec >= 360 && exc.indexOf(it.id) < 0);
@@ -1213,6 +1213,29 @@ function vOt(){
     <button class="btn" data-a="sin-acceso" style="width:100%;margin-top:8px">🚫 Sin acceso a este equipo</button>`}
   <p class="o">${h} de ${t} equipos guardados · la OT se cierra sola cuando están todos</p>
   ${otrasObsCard(o, b)}</main>`;
+}
+// Fotos de cada tarea de la recorrida general (JT, 11/12/2026: "así como los correctivos"): opcionales, hasta 2, cámara o galería.
+// Quedan en el borrador del celular (no se pierden al salir) y viajan con el equipo guardado; el servidor las sube a Drive.
+function fotosTarea(k, v){
+  const F = [v.foto, v.foto2].filter(Boolean), bt = 'flex:1;display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;font-size:14px';
+  return `${F.length ? `<div style="display:flex;gap:8px;margin:8px 0 0">${F.map((f, i) => `<div style="position:relative;flex:1;max-width:48%"><img src="${f}" alt="Foto ${i + 1}" style="width:100%;max-height:120px;object-fit:cover;border-radius:9px;border:1px solid var(--line)">
+      <button class="btn" data-a="tf-quitar" data-k="${k}" data-i="${i}" aria-label="Quitar la foto" style="position:absolute;top:4px;right:4px;min-height:32px;padding:0 10px;background:rgba(255,255,255,.92)">✕</button></div>`).join('')}</div>` : ''}
+    ${F.length < 2 ? `<div style="display:flex;gap:8px;margin-top:8px"><label class="btn" style="${bt}">📷 ${F.length ? 'Otra foto' : 'Foto'}<input type="file" accept="image/*" capture="environment" data-tfk="${k}" hidden></label>
+      <label class="btn" style="${bt}">🖼️ Galería<input type="file" accept="image/*" multiple data-tfk="${k}" hidden></label></div>` : ''}`;
+}
+const achicarFoto = f => new Promise(ok => { const img = new Image(), url = URL.createObjectURL(f);
+  img.onload = () => { const m = 1024, k = Math.min(1, m / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url); ok(cv.toDataURL('image/jpeg', 0.7)); };
+  img.onerror = () => { URL.revokeObjectURL(url); ok(''); }; img.src = url; });
+async function tareaFotoElegida(input){
+  const k = input.dataset.tfk, L = [...(input.files || [])]; input.value = ''; if (!L.length || !E.ot) return;
+  const r = borrador(E.ot.id).resp, v = r[k] = r[k] || {}, libres = (v.foto ? 0 : 1) + (v.foto2 ? 0 : 1);
+  if (!libres){ toast('Ya hay 2 fotos: quitá una para cambiarla'); return; }
+  const usar = L.slice(0, libres);
+  for (const f of usar){ const d = await achicarFoto(f); if (!d) continue; if (!v.foto) v.foto = d; else if (!v.foto2) v.foto2 = d; }
+  if (L.length > usar.length) toast('Se cargaron ' + usar.length + ' (máximo 2 fotos por tarea)');
+  guardarBorrador(); dibujar();
 }
 // Otras observaciones (JT, 10/12/2026): en cualquier momento de la recorrida, una por una con "+ Otra". Cada una sale sola a la
 // bandeja (una OT por observación), en vez de un renglón con muchas juntas. Se guardan en el celular y se envían con señal.
@@ -1356,14 +1379,16 @@ function actualizarProgresoOt(){
 // Guarda el equipo que está en pantalla: va a la cola (se envía con señal) y pasa al siguiente que falte
 async function guardarEquipo(){
   const c = E.ot, o = T_().ots.find(x => x.id === c.id), b = borrador(o.id), ru = T_().rutinas[o.rutina], toca = tocaEq(ru, o, c.parte, c.eq), p = ru.def.partes[c.parte], resp = {};
-  p.secciones.forEach(s => s.items.filter(toca).forEach(it => { const k = claveT(c.parte, c.eq, it.id); if (b.resp[k]) resp[k] = b.resp[k]; }));
+  const fotos = {}; // fotos de las tareas (recorrida general): viajan aparte y el servidor las sube a Drive
+  p.secciones.forEach(s => s.items.filter(toca).forEach(it => { const k = claveT(c.parte, c.eq, it.id); if (!b.resp[k]) return;
+    const v = Object.assign({}, b.resp[k]), F = [v.foto, v.foto2].filter(Boolean); delete v.foto; delete v.foto2; if (F.length) fotos[k] = F; resp[k] = v; }));
   const nNo = Object.values(resp).filter(v => v.e === 'no').length, img = {};
   for (const s of p.secciones) for (const it of s.items.filter(toca)) {
     const k = claveT(c.parte, c.eq, it.id);
     if (it.plano && resp[k]) { try { img[k] = await planoMarcado(it, resp[k]); } catch(x){} }
   }
   marcarActividad(); const act = Math.round((b.tAct || 0) / 6000) / 10; b.tAct = 0; // minutos trabajados desde el equipo anterior (solo para el sistema)
-  await DB.encolar({ uid: E.tablet.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), ts: ahoraIso(), tipo: 'TERMO', otsem: o.id, resp, img, obs: String((b.obsEq || {})[c.parte + '|' + c.eq] || '').trim(), obsEq: true, tec: E.sesion.id, act });
+  await DB.encolar({ uid: E.tablet.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), ts: ahoraIso(), tipo: 'TERMO', otsem: o.id, resp, img, fotos, obs: String((b.obsEq || {})[c.parte + '|' + c.eq] || '').trim(), obsEq: true, tec: E.sesion.id, act });
   Object.keys(resp).forEach(k => { delete b.resp[k]; });
   if (b.obsEq) delete b.obsEq[c.parte + '|' + c.eq];
   await DB.set('borradores', E.borr);
@@ -1998,6 +2023,7 @@ document.addEventListener('click', async ev => {
   const a = t.dataset.a;
   if (a === 'foto-ver'){ abrirVisor(t.dataset.src); return; }
   if (a === 'corr-video'){ vidAbrir(); return; }
+  if (a === 'tf-quitar'){ const v = (borrador(E.ot.id).resp || {})[t.dataset.k]; if (v){ if (t.dataset.i === '0') v.foto = v.foto2 || ''; delete v.foto2; if (!v.foto) delete v.foto; guardarBorrador(); } dibujar(); return; }
   if (a === 'corr-foto-quitar'){ const ot = E.corrOt; E.corrFoto2 = E.corrFoto2 || {}; if (t.dataset.i === '0'){ E.corrFoto[ot] = E.corrFoto2[ot] || ''; } delete E.corrFoto2[ot]; if (!E.corrFoto[ot]) delete E.corrFoto[ot]; corrGuardar(true); dibujar(); return; }
   if (a === 'corr-video-quitar'){ const v = (E.corrVideo || {})[E.corrOt]; if (v && confirm('¿Quitar el video?')){ URL.revokeObjectURL(v.url); delete E.corrVideo[E.corrOt]; corrGuardar(true); dibujar(); } return; }
   if (a === 'gv-grabar'){ vidGrabar(); return; }
@@ -2219,6 +2245,7 @@ document.addEventListener('change', ev => {
   if (el.id === 'c-foto') fotoElegida(el);
   if (el.id === 'corr-vid-gal') corrVideoGaleria(el);
   if (el.id === 'corr-foto' || el.id === 'corr-foto-gal') corrFotoElegida(el); // cámara o galería (JT, 18/11/2026)
+  if (el.dataset && el.dataset.tfk) tareaFotoElegida(el); // foto de una tarea de la recorrida general (JT, 11/12/2026)
   if (el.dataset.psOt){ if (el.checked) PS.sel[el.dataset.psOt] = 1; else delete PS.sel[el.dataset.psOt]; dibujar(); return; }
   if (el.dataset.psTec){ const i = el.dataset.psTec; PS.tecs = el.checked ? PS.tecs.concat(i) : PS.tecs.filter(x => x !== i); dibujar(); return; }
   if (el.id === 'ps-inst'){ PS.inst = el.value; PS.sel = {}; dibujar(); return; }
