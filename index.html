@@ -955,6 +955,10 @@ function tareaLista(v, it){
   return it.rst ? ['r', 's', 't'].every(c => String(v[c] || '').trim()) : !!String(v.val || '').trim();
 }
 const borrador = id => (E.borr[id] = E.borr[id] || { resp: {}, obs: '' });
+// Orden del recorrido de los grupos (JT, 11/12/2026: "después del 4SS se tendría que ir al 2SS"): def.orden dice en qué orden se
+// recorren; lo cargado se sigue guardando por la posición de cada grupo (pi), que no cambia.
+const ordP = ru => { const n = ru.def.partes.length, o = (Array.isArray(ru.def.orden) ? ru.def.orden : []).filter((x, i, a) => Number.isInteger(x) && x >= 0 && x < n && a.indexOf(x) === i); for (let i = 0; i < n; i++) if (o.indexOf(i) < 0) o.push(i); return o; };
+const enOrden = (ru, fn) => ordP(ru).forEach(pi => ru.def.partes[pi].equipos.forEach((x, ei) => fn(ru.def.partes[pi], pi, x, ei)));
 // Equipo guardado: ya está en el servidor (lo hizo él u otro técnico) o en la cola del celular sin enviar
 // Vínculo con el plan (ej. "Control general" de mochilas e inodoros): no se ve ni se carga, cuenta como hecho
 // 13/11/2026 (JT): el técnico ve solo lo que corresponde según el plan. Un equipo que en esta OT no tiene ninguna
@@ -1109,7 +1113,7 @@ function vInicioTec(){
 const salaN = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 function salasDe(ru){
   const S = [], idx = {}; let sin = null, hay = false;
-  ru.def.partes.forEach((p, pi) => p.equipos.forEach((e, ei) => {
+  ordP(ru).map(pi => [ru.def.partes[pi], pi]).forEach(([p, pi]) => p.equipos.forEach((e, ei) => {
     const k = salaN(e.sala); if (k) hay = true;
     if (!k){ (sin = sin || { n: 'Sin sala técnica', eqs: [] }).eqs.push([pi, ei]); return; }
     if (!(k in idx)){ idx[k] = S.length; S.push({ n: String(e.sala).trim(), eqs: [] }); } S[idx[k]].eqs.push([pi, ei]);
@@ -1142,13 +1146,13 @@ const ladoOk = (o, x) => !esBB(o) || !E.ladoF || ladoEq(x) === E.ladoF;
 function vOt(){
   const c = E.ot, o = T_().ots.find(x => x.id === c.id), ru = o && T_().rutinas[o.rutina];
   if (!o || !ru){ E.pantalla = 'inicio'; return vInicioTec(); }
-  if (esVinc(o, c.parte, c.eq)){ let s0 = null; ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && !esVinc(o, pi, ei)) s0 = [pi, ei]; })); if (s0){ c.parte = s0[0]; c.eq = s0[1]; } }
+  if (esVinc(o, c.parte, c.eq)){ let s0 = null; enOrden(ru, (pp, pi, x, ei) => { if (!s0 && !esVinc(o, pi, ei)) s0 = [pi, ei]; }); if (s0){ c.parte = s0[0]; c.eq = s0[1]; } }
   const b = borrador(o.id), toca = tocaEq(ru, o, c.parte, c.eq), p = ru.def.partes[c.parte], e = p.equipos[c.eq], conFoto = /^RG-/.test(o.rutina || ''); // recorrida general: foto en cada tarea (JT, 11/12/2026)
   const por = o.estado === 'hecha' ? (guardadoPor(o, c.parte, c.eq) || 'la OT ya está hecha') : guardadoPor(o, c.parte, c.eq), cerrado = !!por;
   const [h, t] = avanceOt(o), ab = T_().abiertas;
   // x: texto o [principal, aclaración] (equipos: el código del plan y abajo el nombre)
-  const chips = (L, sel, a, listo) => L.filter(x => x != null).length > 1 ? `<div class="chips">${L.map((x, i) => x == null ? '' : `<button data-a="${a}" data-i="${i}" aria-pressed="${i === sel}" class="${listo(i) ? 'hecho' : ''}">${Array.isArray(x) ? esc(x[0]) + (x[1] ? `<small>${esc(x[1])}</small>` : '') : esc(x)}</button>`).join('')}</div>` : '';
-  const partes = chips(ru.def.partes.map((x, i) => parteVinc(ru, i, o) ? null : x.nombre || 'Equipos'), c.parte, 'parte', i => ru.def.partes[i].equipos.every((x, ei) => guardadoPor(o, i, ei)));
+  const chips = (L, sel, a, listo, ord) => L.filter(x => x != null).length > 1 ? `<div class="chips">${(ord || L.map((_, i) => i)).map(i => [L[i], i]).map(([x, i]) => x == null ? '' : `<button data-a="${a}" data-i="${i}" aria-pressed="${i === sel}" class="${listo(i) ? 'hecho' : ''}">${Array.isArray(x) ? esc(x[0]) + (x[1] ? `<small>${esc(x[1])}</small>` : '') : esc(x)}</button>`).join('')}</div>` : '';
+  const partes = chips(ru.def.partes.map((x, i) => parteVinc(ru, i, o) ? null : x.nombre || 'Equipos'), c.parte, 'parte', i => ru.def.partes[i].equipos.every((x, ei) => guardadoPor(o, i, ei)), ordP(ru));
   const equipos = (esBB(o) ? `<div class="chips lado">${[['', 'Todos'], ['AZ', 'Azurduy'], ['PE', 'Pedraza'], ['AUD', 'Auditorio']].map(([v, n]) => `<button data-a="lado" data-v="${v}" aria-pressed="${(E.ladoF || '') === v}">${n}</button>`).join('')}</div>` : '')
     + chips(p.equipos.map((x, i) => esVinc(o, c.parte, i) || !ladoOk(o, x) ? null : eqRep(p, x) ? [eqDistinto(x), x.cod] : x.cod ? [x.cod, x.den || x.nombre] : [x.nombre]), c.eq, 'equipo', i => guardadoPor(o, c.parte, i));
   const g0 = salasDe(ru), gS = g0 && g0.map(s => Object.assign({}, s, { eqs: s.eqs.filter(([pi, ei]) => !esVinc(o, pi, ei)) })).filter(s => s.eqs.length), g = gS && gS.length ? gS : null;
@@ -1433,9 +1437,9 @@ function irAlSiguiente(o, ru, c, msg){
     sig = orden.find(([pi, ei]) => !guardadoPor(o, pi, ei)) || null;
     if (sig && salaDe(sig[0], sig[1]) !== act) msg += ' · ' + act.n + ' completa: seguí en ' + salaDe(sig[0], sig[1]).n;
   }
-  ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x) && (pi > c.parte || (pi === c.parte && ei > c.eq))) sig = [pi, ei]; }));
-  ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x)) sig = [pi, ei]; }));
-  ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!sig && !guardadoPor(o, pi, ei)) sig = [pi, ei]; })); // del lado elegido no queda nada: sigue con el otro
+  enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x) && (ordP(ru).indexOf(pi) > ordP(ru).indexOf(c.parte) || (pi === c.parte && ei > c.eq))) sig = [pi, ei]; });
+  enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x)) sig = [pi, ei]; });
+  enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei)) sig = [pi, ei]; }); // del lado elegido no queda nada: sigue con el otro
   const [h, t] = avanceOt(o);
   toast(msg + (h === t ? ' · OT completa' : ''));
   if (sig){ c.parte = sig[0]; c.eq = sig[1]; } else { E.ot = null; E.pantalla = 'inicio'; }
@@ -2090,7 +2094,7 @@ document.addEventListener('click', async ev => {
   if (a === 'tec-filtro-no'){ E.fTipo = ''; E.fPiso = ''; E.fRut = ''; dibujar(); return; }
   if (a === 'abrir-ot'){ E.ot = { id: t.dataset.id, parte: 0, eq: 0 }; // abre en el primer equipo que falta (JT, 28/11/2026: "le sacaron la hoja" = estaba en otra hoja, fuera de la pantalla)
     { const o = T_().ots.find(x => x.id === t.dataset.id), ru = o && T_().rutinas[o.rutina]; let s0 = null;
-      if (ru) ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && !esVinc(o, pi, ei) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; }));
+      if (ru) enOrden(ru, (pp, pi, x, ei) => { if (!s0 && !esVinc(o, pi, ei) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; });
       if (s0){ E.ot.parte = s0[0]; E.ot.eq = s0[1]; } }
     E.pantalla = 'ot'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'parte'){ E.ot.parte = +t.dataset.i; E.ot.eq = 0; dibujar(); window.scrollTo(0, 0); return; }
@@ -2156,10 +2160,10 @@ document.addEventListener('click', async ev => {
   if (a === 'guardar-nomed'){ sinMedidorEquipo(); return; }
   if (a === 'lado'){ E.ladoF = t.dataset.v || ''; const c = E.ot, o = c && T_().ots.find(x => x.id === c.id), ru = o && T_().rutinas[o.rutina];
     if (ru && !ladoOk(o, ru.def.partes[c.parte].equipos[c.eq])){ let s0 = null; // va al primer lado que falte de esa columna (o al primero)
-      ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && pi === c.parte && ladoOk(o, x) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; }));
-      ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && pi === c.parte && ladoOk(o, x)) s0 = [pi, ei]; }));
-      ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && ladoOk(o, x) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; })); // en otra hoja (el Auditorio tiene la suya)
-      ru.def.partes.forEach((pp, pi) => pp.equipos.forEach((x, ei) => { if (!s0 && ladoOk(o, x)) s0 = [pi, ei]; }));
+      enOrden(ru, (pp, pi, x, ei) => { if (!s0 && pi === c.parte && ladoOk(o, x) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; });
+      enOrden(ru, (pp, pi, x, ei) => { if (!s0 && pi === c.parte && ladoOk(o, x)) s0 = [pi, ei]; });
+      enOrden(ru, (pp, pi, x, ei) => { if (!s0 && ladoOk(o, x) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; }); // en otra hoja (el Auditorio tiene la suya)
+      enOrden(ru, (pp, pi, x, ei) => { if (!s0 && ladoOk(o, x)) s0 = [pi, ei]; });
       if (s0){ c.parte = s0[0]; c.eq = s0[1]; } }
     dibujar(); return; }
   if (a === 'tecla'){ if (esTec() && E.cat.bomberos[0]) E.bomberoPin = E.cat.bomberos[0].id; if (E.pin.length < 4) E.pin += t.dataset.n; E.msg = ''; dibujar(); if (E.pin.length === 4) entrarConPin(); return; }
