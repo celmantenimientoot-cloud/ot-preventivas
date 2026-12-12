@@ -521,7 +521,7 @@ function vSuperv(){
 // El control completo: cada punto con ✔ o ✖, la observación, la foto, el bombero y la tablet
 function svDetalle(r, d){
   const resp = r.resp || {}, ctl = resp.GEN ? [['GEN', 'Estado general']] : (d.controles || {})[r.tipo] || [];
-  const puntos = resp.vacio ? '<div class="sv-p no">✖ No había equipo en la posición</div>'
+  const puntos = resp.noCtl ? '<div class="sv-p">🚫 No se pudo controlar: ' + esc(resp.noCtl) + '</div>' : resp.vacio ? '<div class="sv-p no">✖ No había equipo en la posición</div>'
     : ctl.map(([k, t]) => resp[k] ? `<div class="sv-p ${resp[k] === 'NO' ? 'no' : 'si'}">${resp[k] === 'NO' ? '✖' : '✔'} ${esc(t)}</div>` : '').join('') || '<div class="m">Sin puntos registrados.</div>';
   return `<div class="sv-det"><div class="m">${svHora(r.ts)} · <b>${esc(r.bombero || '')}</b>${r.tablet ? ' · ' + esc(r.tablet) : ''}${r.ident ? ' · ID ' + esc(r.ident) : ''}</div>
     ${puntos}${r.estado && r.estado !== 'OK' ? `<div class="m" style="margin-top:6px"><b>Resultado:</b> ${esc(r.estado)}</div>` : ''}
@@ -554,6 +554,7 @@ function depLocal(r){
     if (slot){ DATOS_EXT.forEach(k => { slot[k] = ret[k] || ''; }); slot.estadoPos = 'recargar'; slot.nota = (r.cambio.motivo || 'Retirado') + ' · salió de ' + r.pos + ' el ' + fecha; }
     else if (dep){ DATOS_EXT.forEach(k => { dep[k] = ''; }); dep.estadoPos = 'vacia'; dep.nota = 'Se usó en ' + r.pos + ' el ' + fecha; }
   }
+  if (r.noCtl && r.noCtl.motivo === NOCTL_RECARGA){ const eq = eqs.find(e => e.tipo === r.tipo && e.pos === r.pos); if (esDep(eq) && !depFuera(eq)){ eq.estadoPos = 'recargar'; eq.nota = 'Se lo llevaron a recargar (cambio anual) el ' + fecha; } }
   if (r.vacio){ const eq = eqs.find(e => e.tipo === r.tipo && e.pos === r.pos); if (esDep(eq) && !depFuera(eq)){ DATOS_EXT.forEach(k => { eq[k] = ''; }); eq.estadoPos = 'vacia'; eq.nota = 'Vacía en la recorrida del ' + fecha; } }
 }
 async function guardarDeposito(){
@@ -624,12 +625,19 @@ function abrirControl(pos, tipo){
   E.control = { eq, resp: {}, obs: '', foto: '', cambio: null, editar: false, reemplazo: false, fuera: !rondaAbierta(eq.tipo) };
   E.pantalla = 'control'; E.msg = ''; dibujar();
 }
+// Motivos de "No se pudo controlar" (JT, 12/12/2026)
+const NOCTL_RECARGA = 'Se lo llevaron a recargar (cambio anual)';
+const NOCTL_MOT = e => (e.tipo === 'EXT' ? [NOCTL_RECARGA] : []).concat(['Sin acceso', 'Otro motivo']);
 // Los puntos del control: los del tipo, o uno solo (equipo con control simple, ej. el nicho de la vereda municipal)
 const rutDe = e => e && e.control === 'simple' ? [['GEN', 'Estado general']] : E.cat.rutinas[e.tipo];
 async function guardarControl(){
   const c = E.control, rut = rutDe(c.eq);
-  const hayNo = !c.vacio && rut.some(([k]) => c.resp[k] === 'NO');
-  if (!c.vacio){
+  if (c.noCtl){ // sin las preguntas: el motivo y, si es "Otro", qué pasó
+    if (!c.noCtl.motivo){ E.msg = 'Elegí por qué no se pudo controlar.'; dibujar(); return; }
+    if (c.noCtl.motivo === 'Otro motivo' && c.obs.trim().length < 3){ E.msg = 'Contá qué pasó.'; dibujar(); return; }
+  }
+  const hayNo = !c.vacio && !c.noCtl && rut.some(([k]) => c.resp[k] === 'NO');
+  if (!c.vacio && !c.noCtl){
     const faltan = rut.filter(([k, , o]) => !c.resp[k] && !(o && o.opc)); // los opcionales se pueden dejar sin responder
     if (faltan.length){ E.msg = 'Falta responder: ' + faltan.map(x => x[1]).join(', ') + '.'; dibujar(); return; }
     if (c.cambio && c.reemplazo && !c.cambio.motivo){ E.msg = 'Elegí el motivo del reemplazo.'; dibujar(); return; }
@@ -640,14 +648,15 @@ async function guardarControl(){
   }
   if (c.cambio && c.reemplazo) c.cambio.retirado = Object.fromEntries(DATOS_EXT.map(k => [k, c.eq[k] || '']));
   const r = { uid: E.tablet.id + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7), ts: ahoraIso(), tipo: c.eq.tipo, pos: c.eq.pos,
-    bombero: E.sesion.id, resp: c.vacio ? {} : c.resp, obs: c.obs.trim(), foto: c.foto, cambio: c.vacio ? null : c.cambio || null, vacio: !!c.vacio, fuera: !!c.fuera };
+    bombero: E.sesion.id, resp: c.vacio || c.noCtl ? {} : c.resp, obs: c.obs.trim(), foto: c.foto, cambio: c.vacio || c.noCtl ? null : c.cambio || null, vacio: !!c.vacio, fuera: !!c.fuera,
+    noCtl: c.noCtl ? { motivo: c.noCtl.motivo } : null };
   await DB.encolar(r);
   // El cambio de equipo se ve enseguida en la tablet, aunque no haya señal
   if (r.cambio){ depLocal(r); Object.assign(c.eq, Object.fromEntries(Object.entries(r.cambio).filter(([k, v]) => k !== 'reemplazo' && k !== 'motivo' && k !== 'desde' && k !== 'retirado' && v))); }
-  if (r.vacio) depLocal(r);
-  if (r.cambio || r.vacio) await DB.set('catalogo', E.cat);
+  if (r.vacio || r.noCtl) depLocal(r);
+  if (r.cambio || r.vacio || r.noCtl) await DB.set('catalogo', E.cat);
   E.cola = await DB.cola();
-  toast(c.vacio ? 'Guardado · se avisa al supervisor' : r.cambio && c.reemplazo ? 'Reemplazo guardado · queda una línea para el supervisor' : hayNo ? 'Guardado · se propone correctivo al supervisor' : 'Guardado');
+  toast(c.noCtl ? 'Guardado como no controlado · ' + c.noCtl.motivo : c.vacio ? 'Guardado · se avisa al supervisor' : r.cambio && c.reemplazo ? 'Reemplazo guardado · queda una línea para el supervisor' : hayNo ? 'Guardado · se propone correctivo al supervisor' : 'Guardado');
   E.control = null; E.pantalla = 'escanear'; E.msg = '';
   dibujar(); sincronizar();
 }
@@ -882,6 +891,17 @@ function vControl(){
     + (c.fuera ? `<div class="aviso" style="margin:8px 12px 0;background:var(--info-soft);color:var(--info);border-radius:10px;padding:10px 12px">La recorrida de ${esc(String(E.cat.tipos[e.tipo] || '').toLowerCase())} está en espera: usalo solo para <b>reemplazar el equipo</b> (vencido, despresurizado…) o <b>cambiar la manga</b>. No cuenta para la recorrida.</div>` : '');
   const foto = `<label class="btn" style="display:flex;align-items:center;justify-content:center;gap:8px">📷 ${c.foto ? 'Cambiar foto' : 'Sacar foto (opcional)'}<input type="file" accept="image/*" capture="environment" id="c-foto" hidden></label>
     ${c.foto ? `<img class="foto" src="${c.foto}" alt="Foto">` : ''}`;
+  // No se pudo controlar (JT, 12/12/2026: "se los llevaron ya que está en etapa de cambio anual"), como el "sin acceso" de los
+  // preventivos: el equipo queda con su motivo, sin las preguntas. En el depósito, "a recarga" lo deja A RECARGAR con sus datos.
+  if (c.noCtl){ const mots = NOCTL_MOT(e), m = c.noCtl.motivo, faltaTxt = m === 'Otro motivo' && c.obs.trim().length < 3;
+    return cabeza + `<main>
+    <div class="card"><div class="t">🚫 No se pudo controlar</div><div class="m">${EXT ? 'El extintor' : 'El nicho'} queda sin controlar en esta recorrida, con el motivo. ${esDep(e) ? 'Si se lo llevaron a recargar, la posición queda <b>A RECARGAR</b> con sus datos: cuando vuelva, cargalo con "Extintor que vuelve".' : 'El supervisor lo ve en la recorrida.'}</div></div>
+    <h2>¿Por qué?</h2>
+    <div class="lista">${mots.map(x => `<button class="row" data-a="noctl-mot" data-m="${esc(x)}" aria-pressed="${m === x}" style="${m === x ? 'border-color:var(--ok);background:var(--ok-soft)' : ''}"><span>${esc(x)}</span><span>${m === x ? '<span class="pill p-ok">Elegido</span>' : ''}</span></button>`).join('')}</div>
+    <label class="f" style="margin-top:8px">${m === 'Otro motivo' ? 'Contá qué pasó (obligatorio)' : 'Aclaración (opcional)'}<textarea id="c-obs" rows="2" placeholder="Ej.: se los llevó DENAPOLI el 12/12">${esc(c.obs)}</textarea></label>
+    ${aviso()}
+    <button class="btn" data-a="noctl-no">Volver: lo puedo controlar</button>
+    <button class="big" data-a="guardar" ${!m || faltaTxt ? 'disabled' : ''}>${!m ? 'ELEGÍ EL MOTIVO' : faltaTxt ? 'ESCRIBÍ QUÉ PASÓ' : 'GUARDAR Y SEGUIR'}</button></main>`; }
   // Posición vacía: se lo llevaron y no hay reserva. Una sola línea para el supervisor, sin las preguntas.
   if (c.vacio) return cabeza + `<main>
     ${esDep(e) ? '<div class="card"><div class="t">Posición del depósito sin extintor</div><div class="m">Queda VACÍA (no se avisa al supervisor). Ahí se guarda el próximo extintor que se retire de un piso.</div></div>' : ''}
@@ -907,11 +927,13 @@ function vControl(){
       <div class="grid2" style="margin-top:8px">${camposCambio.filter(([k]) => !cm.desde || k !== 'ident').map(([k, l, t]) => `<label class="f">${l}<input data-cambio="${k}" type="${t || 'text'}" value="${esc(cm[k] || '')}"></label>`).join('')}</div>
       <button class="btn" data-a="cambio-no" style="margin-top:8px">Cancelar el cambio</button></div>`
     : esSust(e) ? `<button class="big" data-a="manga" data-v="vuelve">VOLVIÓ LA MANGA: CARGAR CÓDIGO NUEVO</button>
-      <button class="btn" data-a="vacio">No hay equipo en esta posición</button>`
+      <button class="btn" data-a="vacio">No hay equipo en esta posición</button>
+      <button class="btn" data-a="noctl">🚫 No se pudo controlar</button>`
     : sinManga(e) ? `<button class="btn" data-a="cambio" data-r="0">Corregir datos</button>`
     : `${EXT ? '' : '<button class="btn" data-a="manga" data-v="retiro">Extinred se lleva la manga (queda sustituta)</button>'}
       <div class="grid2"><button class="btn" data-a="cambio" data-r="1">${EXT ? 'Reemplazar extintor' : 'Cambiar manga'}</button><button class="btn" data-a="cambio" data-r="0">Corregir datos</button></div>
-      <button class="btn" data-a="vacio">No hay equipo en esta posición</button>`}
+      <button class="btn" data-a="vacio">No hay equipo en esta posición</button>
+      <button class="btn" data-a="noctl">🚫 No se pudo controlar</button>`}
   <h2>${c.reemplazo ? 'Estado del equipo nuevo' : 'Estado del ' + (EXT ? 'extintor' : 'nicho')} <span class="m" style="font-weight:400">(SÍ = está bien)</span></h2>
   <div>${rut.map(([k, t, o]) => `<div class="it"><span>${esc(t)}${o && o.opc ? ' <span class="pill p-i">Opcional</span>' : ''}${o && o.ley ? `<br><span class="m" style="font-size:13px">${esc(o.ley)}</span>` : ''}</span><span class="sn" role="group" aria-label="${esc(t)}">
     <button class="si" data-a="resp" data-k="${k}" data-v="SI" aria-pressed="${c.resp[k] === 'SI'}">SÍ</button><button class="no" data-a="resp" data-k="${k}" data-v="NO" aria-pressed="${c.resp[k] === 'NO'}">NO</button></span></div>`).join('')}</div>
@@ -2216,6 +2238,9 @@ document.addEventListener('click', async ev => {
       E.control.reemplazo ? {} : Object.fromEntries(['ubic'].concat(e.tipo === 'EXT' ? DATOS_EXT : ['ident', 'vtoManga']).map(k => [k, e[k] || ''])));
     dibujar(); return; }
   if (a === 'vacio'){ E.control.vacio = true; E.msg = ''; dibujar(); return; }
+  if (a === 'noctl'){ E.control.noCtl = { motivo: '' }; E.msg = ''; dibujar(); scrollTo(0, 0); return; }
+  if (a === 'noctl-no'){ E.control.noCtl = null; E.msg = ''; dibujar(); return; }
+  if (a === 'noctl-mot'){ E.control.noCtl.motivo = t.dataset.m; E.msg = ''; dibujar(); return; }
   if (a === 'vacio-no'){ E.control.vacio = false; dibujar(); return; }
   if (a === 'cambio-no'){ E.control.cambio = null; E.control.reemplazo = false; dibujar(); return; }
   if (a === 'guardar'){ guardarControl(); return; }
@@ -2230,7 +2255,10 @@ document.addEventListener('input', ev => {
   if (el.id === 'corr-pausa-mot'){ E.corrPausaMot = el.value; const b = document.getElementById('corr-pausa-ok'); if (b) b.disabled = !el.value.trim(); return; } // sin motivo, no se puede pausar
   if (el.id === 'eq-obs'){ const b = borrador(E.ot.id); (b.obsEq = b.obsEq || {})[E.ot.parte + '|' + E.ot.eq] = el.value; guardarBorrador(); return; }
   if (el.id === 'ent-motivo'){ E.entMotivo = el.value; const b = document.querySelector('[data-a="entregar-ok"]'); if (b) b.disabled = el.value.trim().length < 3 || !E.online; return; }
-  if (el.id === 'c-obs') E.control.obs = el.value;
+  if (el.id === 'c-obs'){ E.control.obs = el.value;
+    // "Otro motivo": el botón se habilita apenas escribe, sin redibujar (no pierde el foco)
+    const nc = E.control.noCtl, g = nc && document.querySelector('[data-a="guardar"]');
+    if (g && nc.motivo === 'Otro motivo'){ const falta = el.value.trim().length < 3; g.disabled = falta; g.textContent = falta ? 'ESCRIBÍ QUÉ PASÓ' : 'GUARDAR Y SEGUIR'; } }
   else if (el.dataset.cambio) E.control.cambio[el.dataset.cambio] = el.value;
   else if (el.dataset.manga) E.control.manga[el.dataset.manga] = el.value;
   else if (el.dataset.dep) E.control.deposito[el.dataset.dep] = el.value;
