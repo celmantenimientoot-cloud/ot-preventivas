@@ -102,6 +102,13 @@ button.card{font:inherit;color:inherit}
 .chips button small{display:block;font-size:11px;opacity:.8;font-weight:400}
 .chips.salas button{min-height:54px;font-size:16px;font-weight:700;border-width:2px}
 .paso{font-size:13px;font-weight:700;color:#3d4a45;margin:8px 0 4px}
+.rg-hechos{margin:10px 0 8px;border:1px solid var(--ok);border-radius:12px;background:var(--ok-soft);padding:0 10px}
+.rg-hechos summary{padding:10px 0;font-weight:700;color:var(--ok);cursor:pointer;min-height:24px}
+.rg-hechos .rg-hp{border-top:1px solid #cfe3d6}.rg-hechos .rg-hp summary{padding:10px 0;font-weight:700;font-size:15px;color:#2f4f3f}
+.rg-hechos .rg-hl{display:flex;flex-wrap:wrap;gap:6px;padding-bottom:8px}
+.rg-hechos .rg-hl button{border:1px solid var(--ok);background:#fff;color:var(--ok);border-radius:18px;padding:6px 12px;min-height:40px;font-size:14px;text-align:left}
+.rg-hechos .rg-hl button small{display:block;font-size:11px;opacity:.8}
+.rg-hechos .rg-hl button[aria-pressed=true]{background:var(--ok);color:#fff}
 .sala-eq{display:inline-block;background:#ffe699;border:1px solid #c9a000;border-radius:6px;padding:3px 10px;font-weight:700;font-size:15px;margin-bottom:6px}
 .cod-eq{display:inline-block;font-family:ui-monospace,Consolas,monospace;font-size:19px;font-weight:700;letter-spacing:.3px;background:#fff3b0;border:2px solid #e0a100;border-radius:8px;padding:3px 10px;margin-bottom:6px}
 .den-eq{font-size:16px;font-weight:700;margin-bottom:2px}
@@ -1016,13 +1023,29 @@ const ordP = ru => { if (ORDP.has(ru)) return ORDP.get(ru).slice(); const o = or
 // Equipo por equipo (JT, 16/12/2026: "el técnico va por un piso, revisa todo y pasa al siguiente piso"): en la recorrida general
 // el siguiente equipo es el del piso más bajo que falte, aunque esté en otro grupo (el palier y el teléfono del 4SS van con el 4SS,
 // los del 3SS con el 3SS…). Dentro del piso, el orden de los grupos y de los equipos cargado. En las demás OT, grupo por grupo.
+// Recorrida general en tres niveles (JT, 16/12/2026: "un sub grupo más para separar por pisos"): PISO → SECTOR → EQUIPO.
+// El piso de cada equipo: el que dice el nombre del sector (lo que ve el técnico: "Piso 28 · Bateas" va en el 28 aunque el código
+// diga 29); si el sector no dice piso (palieres, teléfonos de subsuelos), el del código o el nombre del equipo; si tampoco, el del
+// sector anterior. Un sector con equipos en varios pisos aparece en cada piso, solo con los de ese piso. Lo cargado se sigue
+// guardando por grupo y equipo (pi|ei): no cambia nada en el servidor.
+const esRG = x => /^RG-/.test(String((x && (x.rutina || x.id)) || ''));
+const pisoTxtK = k => k < 0 ? (-k) + 'SS' : k === 0 ? 'PB' : k === 0.5 ? 'Entrepiso' : k === 99 ? 'Azotea' : 'Piso ' + k;
+const sinPisoTxt = n => String(n || '').replace(/^\s*(\d\s*SS|PB|Planta baja|Entrepiso|EP|Piso\s*\d{1,2})\s*·\s*/i, '').trim() || n;
+const RGP = new WeakMap();
+const rgPisos = ru => { if (RGP.has(ru)) return RGP.get(ru); const F = {}, A = []; let ant = -99;
+  ordP(ru).forEach(pi => { const p = ru.def.partes[pi], gk = pisoK(p.nombre), gk2 = grupoPisoK(p);
+    p.equipos.forEach((e, ei) => { const c = String(e.cod || '').toUpperCase().match(/^[A-Z]+-(\d+SS|PB|EP|\d+)-/);
+      let k = gk != null ? gk : c ? pisoK(c[1]) : pisoK(e.nombre); if (k == null) k = gk2 != null ? gk2 : ant; ant = k;
+      if (!F[k]){ F[k] = { k, n: pisoTxtK(k), grupos: [] }; A.push(F[k]); }
+      let g = F[k].grupos.find(x => x.pi === pi); if (!g){ g = { pi, n: sinPisoTxt(p.nombre || 'Equipos'), eqs: [] }; F[k].grupos.push(g); }
+      g.eqs.push(ei); }); });
+  A.sort((a, b) => a.k - b.k); RGP.set(ru, A); return A; };
+const rgPisoDe = (ru, pi, ei) => rgPisos(ru).find(f => f.grupos.some(g => g.pi === pi && g.eqs.indexOf(ei) >= 0));
 const ORDE = new WeakMap();
-const ordEq = ru => { if (ORDE.has(ru)) return ORDE.get(ru); const G = ordP(ru), L = [];
-  if (/^RG-/.test(ru.id || '')){ let ant = -99; G.forEach((pi, gi) => { const p = ru.def.partes[pi], gk = grupoPisoK(p); const kg = gk == null ? ant : gk; ant = kg;
-      p.equipos.forEach((e, ei) => { const c = String(e.cod || '').toUpperCase().match(/^[A-Z]+-(\d+SS|PB|EP|\d+)-/), k = c ? pisoK(c[1]) : pisoK(e.nombre); L.push({ pi, ei, gi, k: k == null ? kg : k }); }); });
-    L.sort((a, b) => (a.k - b.k) || (a.gi - b.gi) || (a.ei - b.ei)); }
-  else G.forEach((pi, gi) => ru.def.partes[pi].equipos.forEach((e, ei) => L.push({ pi, ei })));
-  const r = L.map(x => [x.pi, x.ei]); ORDE.set(ru, r); return r; };
+const ordEq = ru => { if (ORDE.has(ru)) return ORDE.get(ru); let r;
+  if (esRG(ru)) r = [].concat(...rgPisos(ru).map(f => [].concat(...f.grupos.map(g => g.eqs.map(ei => [g.pi, ei])))));
+  else r = [].concat(...ordP(ru).map(pi => ru.def.partes[pi].equipos.map((e, ei) => [pi, ei])));
+  ORDE.set(ru, r); return r; };
 const enOrden = (ru, fn) => ordEq(ru).forEach(([pi, ei]) => fn(ru.def.partes[pi], pi, ru.def.partes[pi].equipos[ei], ei));
 // Equipo guardado: ya está en el servidor (lo hizo él u otro técnico) o en la cola del celular sin enviar
 // Vínculo con el plan (ej. "Control general" de mochilas e inodoros): no se ve ni se carga, cuenta como hecho
@@ -1258,7 +1281,7 @@ function vOt(){
       const n = k => Object.values(o.tipos || {}).filter(t => t === k).length;
       return `<div class="aviso p-w">Esta OT incluye rutina ${R.map(k => rutPill(k) + (n(k) ? ` en ${n(k)} equipo${n(k) === 1 ? '' : 's'}` : '')).join(' · ')}: además de lo mensual, aparecen esas tareas.</div>`; })()}
   ${(o.con || []).length && o.estado !== 'hecha' ? `<div class="aviso p-i">La compartís con <b>${esc(o.con.join(', '))}</b>. Repártanse los equipos: lo que guarda cada uno le aparece al otro cuando tiene señal.</div>` : ''}
-  ${porSala || partes + equipos}
+  ${esRG(o) ? rgNav(o, ru, c) : porSala || partes + equipos}
   <button class="btn h-eq" data-a="h-equipo" data-q="${esc(e.cod || e.den || e.nombre || '')}" data-piso="${esc(o.piso || '')}" data-ed="${esc(o.ed || (/^(CEL|CEN|EC)-/i.exec(e.cod || '') || [])[1] || '')}" style="width:100%;margin:0 0 8px">🔎 Ver historial de este equipo</button>
   <div class="card">${salaAct ? `<div class="sala-eq">📍 ${esc(salaAct.n)}</div>` : ''}${eqRep(p, e) ? `<div class="eq-dist">${esc(eqDistinto(e))}</div>` : ''}${e.cod ? `<div class="cod-eq">${esc(e.cod)}</div>` : ''}
     ${e.den ? `<div class="den-eq">${esc(e.den)}</div>` : `<div class="t">${esc(e.nombre || e.cod)}</div>`}
@@ -1282,6 +1305,34 @@ function vOt(){
     <button class="btn" data-a="sin-acceso" style="width:100%;margin-top:8px">🚫 Sin acceso a este equipo</button>`}
   <p class="o">${h} de ${t} equipos guardados · la OT se cierra sola cuando están todos</p>
   ${otrasObsCard(o, b)}</main>`;
+}
+// Navegación de la recorrida general (JT, 16/12/2026): 1 · piso, 2 · sector, 3 · equipo. Solo se ven los que faltan: lo guardado
+// pasa a "Realizados" (abajo, cerrado), así a medida que avanza la recorrida la pantalla se va limpiando.
+function rgNav(o, ru, c){
+  const hecho = (pi, ei) => !!guardadoPor(o, pi, ei);
+  const F = rgPisos(ru).map(f => { const gs = f.grupos.map(g => Object.assign({}, g, { eqs: g.eqs.filter(ei => !esVinc(o, g.pi, ei)) })).filter(g => g.eqs.length);
+    const tot = gs.reduce((n, g) => n + g.eqs.length, 0), h = gs.reduce((n, g) => n + g.eqs.filter(ei => hecho(g.pi, ei)).length, 0); return Object.assign({}, f, { gs, tot, h }); }).filter(f => f.tot);
+  const fA = F.find(f => f.gs.some(g => g.pi === c.parte && g.eqs.indexOf(c.eq) >= 0)), gA = fA && fA.gs.find(g => g.pi === c.parte && g.eqs.indexOf(c.eq) >= 0);
+  const pend = g => g.eqs.filter(ei => !hecho(g.pi, ei)), P = ru.def.partes;
+  const bt = (pi, ei, on, txt, chico, cls) => `<button data-a="ir" data-p="${pi}" data-i="${ei}" aria-pressed="${on}" class="${cls || ''}">${esc(txt)}${chico ? `<small>${esc(chico)}</small>` : ''}</button>`;
+  const eqTxt = (pi, ei) => { const x = P[pi].equipos[ei]; return x.cod ? [x.cod, x.den || x.nombre] : [x.nombre || x.den || 'Equipo', '']; };
+  const fP = F.filter(f => f.h < f.tot), tot = F.reduce((n, f) => n + f.tot, 0), hT = F.reduce((n, f) => n + f.h, 0);
+  let out = '';
+  if (fP.length){
+    out += `<div class="paso">1 · Piso</div><div class="chips salas">${fP.map(f => { const g = f.gs.find(x => pend(x).length);
+      return bt(g.pi, pend(g)[0], f === fA, f.n, 'faltan ' + (f.tot - f.h) + ' de ' + f.tot); }).join('')}</div>`;
+    const fV = fA && fA.h < fA.tot ? fA : null;
+    if (fV){ const gP = fV.gs.filter(g => pend(g).length);
+      out += `<div class="paso">2 · Sector de ${esc(fV.n)}</div><div class="chips">${gP.map(g => bt(g.pi, pend(g)[0], g === gA, g.n, g.eqs.length > 1 ? 'faltan ' + pend(g).length + ' de ' + g.eqs.length : '')).join('')}</div>`;
+      const eP = gA ? pend(gA) : [];
+      if (eP.length > 1) out += `<div class="paso">3 · Equipo</div><div class="chips">${eP.map(ei => { const [a, b] = eqTxt(gA.pi, ei); return bt(gA.pi, ei, ei === c.eq, a, b); }).join('')}</div>`; }
+  } else out += '<div class="aviso p-i">✔ Recorrida completa: están todos los equipos guardados.</div>';
+  if (hecho(c.parte, c.eq) && fP.length){ const L = ordEq(ru), s = L.find(([pi, ei]) => !esVinc(o, pi, ei) && !hecho(pi, ei));
+    if (s) out += `<div class="aviso p-i" style="display:flex;gap:8px;align-items:center;justify-content:space-between">Estás viendo un equipo ya guardado.${bt(s[0], s[1], false, 'Seguir con lo que falta ▸', '', 'btn')}</div>`; }
+  if (hT) out += `<details class="rg-hechos"${fP.length ? '' : ' open'}><summary>✔ Realizados · ${hT} de ${tot} equipos</summary>${F.filter(f => f.h).map(f =>
+      `<details class="rg-hp"><summary>${esc(f.n)} · ${f.h} de ${f.tot}${f.h === f.tot ? ' ✔' : ''}</summary><div class="rg-hl">${[].concat(...f.gs.map(g => g.eqs.filter(ei => hecho(g.pi, ei)).map(ei => { const [a, b] = eqTxt(g.pi, ei);
+        return bt(g.pi, ei, g.pi === c.parte && ei === c.eq, a, [b, g.n].filter((x, i, L) => x && x !== a && L.indexOf(x) === i).join(' · '), 'hecho'); }))).join('')}</div></details>`).join('')}</details>`;
+  return out;
 }
 // Fotos de cada tarea de la recorrida general (JT, 11/12/2026: "así como los correctivos"): opcionales, hasta 2, cámara o galería.
 // Quedan en el borrador del celular (no se pierden al salir) y viajan con el equipo guardado; el servidor las sube a Drive.
@@ -1502,6 +1553,14 @@ function irAlSiguiente(o, ru, c, msg){
     sig = orden.find(([pi, ei]) => !guardadoPor(o, pi, ei)) || null;
     if (sig && salaDe(sig[0], sig[1]) !== act) msg += ' · ' + act.n + ' completa: seguí en ' + salaDe(sig[0], sig[1]).n;
   }
+  // Recorrida general (JT, 16/12/2026: "te desplaza al primer equipo"): sigue en el mismo sector (el equipo de al lado); terminado
+  // el sector, el siguiente sector del mismo piso; terminado el piso, el piso siguiente. Nunca vuelve solo al principio de la lista.
+  if (!sig && esRG(o)){ const L = ordEq(ru).filter(([pi, ei]) => !esVinc(o, pi, ei)), i0 = L.findIndex(([pi, ei]) => pi === c.parte && ei === c.eq), fA = rgPisoDe(ru, c.parte, c.eq);
+    const falta = ([pi, ei]) => !guardadoPor(o, pi, ei), mismoF = ([pi, ei]) => rgPisoDe(ru, pi, ei) === fA, mismoG = x => x[0] === c.parte && mismoF(x);
+    const desde = L.slice(i0 + 1).concat(L.slice(0, Math.max(0, i0)));
+    sig = desde.find(x => falta(x) && mismoG(x)) || desde.find(x => falta(x) && mismoF(x)) || L.slice(i0 + 1).find(falta) || L.find(falta) || null;
+    if (sig && fA && rgPisoDe(ru, sig[0], sig[1]) !== fA) msg += ' · ' + fA.n + ' completo: seguí en ' + rgPisoDe(ru, sig[0], sig[1]).n;
+    else if (sig && sig[0] !== c.parte) msg += ' · sector completo: seguí en ' + rgPisoDe(ru, sig[0], sig[1]).grupos.find(g => g.pi === sig[0]).n; }
   const LE = ordEq(ru), aqui = LE.findIndex(([pi, ei]) => pi === c.parte && ei === c.eq);
   enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x) && LE.findIndex(([a, b]) => a === pi && b === ei) > aqui) sig = [pi, ei]; });
   enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x)) sig = [pi, ei]; });
