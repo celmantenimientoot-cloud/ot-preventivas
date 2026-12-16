@@ -997,7 +997,22 @@ function tareaLista(v, it){
 const borrador = id => (E.borr[id] = E.borr[id] || { resp: {}, obs: '' });
 // Orden del recorrido de los grupos (JT, 11/12/2026: "después del 4SS se tendría que ir al 2SS"): def.orden dice en qué orden se
 // recorren; lo cargado se sigue guardando por la posición de cada grupo (pi), que no cambia.
-const ordP = ru => { const n = ru.def.partes.length, o = (Array.isArray(ru.def.orden) ? ru.def.orden : []).filter((x, i, a) => Number.isInteger(x) && x >= 0 && x < n && a.indexOf(x) === i); for (let i = 0; i < n; i++) if (o.indexOf(i) < 0) o.push(i); return o; };
+const ordP0 = ru => { const n = ru.def.partes.length, o = (Array.isArray(ru.def.orden) ? ru.def.orden : []).filter((x, i, a) => Number.isInteger(x) && x >= 0 && x < n && a.indexOf(x) === i); for (let i = 0; i < n; i++) if (o.indexOf(i) < 0) o.push(i); return o; };
+// Recorrida general por piso (JT, 16/12/2026: "debe ir del 4SS al 27/28"): los grupos se ordenan solos de abajo hacia arriba
+// (4SS, 3SS, 2SS, 1SS, PB, entrepiso, 1, 2… 28). El piso sale del nombre del grupo o, si no lo dice, del piso más bajo de sus
+// equipos (palieres y teléfonos de subsuelos: el primero es el 4SS). Dentro del mismo piso queda el orden cargado; un grupo sin
+// piso reconocible va pegado al anterior. Lo cargado se sigue guardando por la posición de cada grupo (pi), que no cambia.
+const pisoK = t => { const s = String(t || '').toUpperCase(); let m = s.match(/(?:^|[^0-9])(\d)\s*SS\b/); if (m) return -(+m[1]);
+  if (/(^|[^A-Z])(PB|PLANTA BAJA)([^A-Z]|$)/.test(s)) return 0; if (/ENTREPISO|(^|[^A-Z])EP([^A-Z]|$)/.test(s)) return 0.5; if (/AZOTEA/.test(s)) return 99;
+  m = s.match(/PISO\s*(\d{1,2})/) || s.match(/^(\d{1,2})(?:\s*[\/Y·-]|\s|$)/); return m ? +m[1] : null; };
+const grupoPisoK = p => { const k = pisoK(p.nombre); if (k != null) return k;
+  const ks = (p.equipos || []).map(e => { const c = String(e.cod || '').toUpperCase().match(/^[A-Z]+-(\d+SS|PB|EP|\d+)-/); return c ? pisoK(c[1]) : pisoK(e.nombre); }).filter(x => x != null);
+  return ks.length ? Math.min(...ks) : null; };
+const ORDP = new WeakMap();
+const ordP = ru => { if (ORDP.has(ru)) return ORDP.get(ru).slice(); const o = ordP0(ru);
+  if (/^RG-/.test(ru.id || '')){ let ant = -99; const K = {}; o.forEach(pi => { const k = grupoPisoK(ru.def.partes[pi]); K[pi] = k == null ? ant : k; ant = K[pi]; });
+    const pos = {}; o.forEach((pi, i) => { pos[pi] = i; }); o.sort((a, b) => (K[a] - K[b]) || (pos[a] - pos[b])); }
+  ORDP.set(ru, o); return o.slice(); };
 const enOrden = (ru, fn) => ordP(ru).forEach(pi => ru.def.partes[pi].equipos.forEach((x, ei) => fn(ru.def.partes[pi], pi, x, ei)));
 // Equipo guardado: ya está en el servidor (lo hizo él u otro técnico) o en la cola del celular sin enviar
 // Vínculo con el plan (ej. "Control general" de mochilas e inodoros): no se ve ni se carga, cuenta como hecho
@@ -1483,7 +1498,11 @@ function irAlSiguiente(o, ru, c, msg){
   const [h, t] = avanceOt(o);
   toast(msg + (h === t ? ' · OT completa' : ''));
   if (sig){ c.parte = sig[0]; c.eq = sig[1]; } else { E.ot = null; E.pantalla = 'inicio'; }
-  E.msg = ''; dibujar(); window.scrollTo(0, 0); sincronizar();
+  // Guardado un equipo, la pantalla queda en el equipo siguiente (JT, 16/12/2026: con muchos grupos arriba "vuelve al inicio"
+  // y el técnico tenía que bajar cada vez): arriba solo si no hay botones de grupos/equipos que saltear
+  E.msg = ''; dibujar(); const ancla = sig && document.querySelector('main .h-eq');
+  if (ancla && ancla.getBoundingClientRect().top + window.scrollY > window.innerHeight * 0.4) ancla.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0);
+  sincronizar();
 }
 
 /* ---------- QR del equipo (05/11/2026): al escanear la etiqueta se abre la app con ?q=<id> y muestra su historial ---------- */
