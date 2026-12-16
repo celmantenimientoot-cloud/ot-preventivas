@@ -1013,7 +1013,17 @@ const ordP = ru => { if (ORDP.has(ru)) return ORDP.get(ru).slice(); const o = or
   if (/^RG-/.test(ru.id || '')){ let ant = -99; const K = {}; o.forEach(pi => { const k = grupoPisoK(ru.def.partes[pi]); K[pi] = k == null ? ant : k; ant = K[pi]; });
     const pos = {}; o.forEach((pi, i) => { pos[pi] = i; }); o.sort((a, b) => (K[a] - K[b]) || (pos[a] - pos[b])); }
   ORDP.set(ru, o); return o.slice(); };
-const enOrden = (ru, fn) => ordP(ru).forEach(pi => ru.def.partes[pi].equipos.forEach((x, ei) => fn(ru.def.partes[pi], pi, x, ei)));
+// Equipo por equipo (JT, 16/12/2026: "el técnico va por un piso, revisa todo y pasa al siguiente piso"): en la recorrida general
+// el siguiente equipo es el del piso más bajo que falte, aunque esté en otro grupo (el palier y el teléfono del 4SS van con el 4SS,
+// los del 3SS con el 3SS…). Dentro del piso, el orden de los grupos y de los equipos cargado. En las demás OT, grupo por grupo.
+const ORDE = new WeakMap();
+const ordEq = ru => { if (ORDE.has(ru)) return ORDE.get(ru); const G = ordP(ru), L = [];
+  if (/^RG-/.test(ru.id || '')){ let ant = -99; G.forEach((pi, gi) => { const p = ru.def.partes[pi], gk = grupoPisoK(p); const kg = gk == null ? ant : gk; ant = kg;
+      p.equipos.forEach((e, ei) => { const c = String(e.cod || '').toUpperCase().match(/^[A-Z]+-(\d+SS|PB|EP|\d+)-/), k = c ? pisoK(c[1]) : pisoK(e.nombre); L.push({ pi, ei, gi, k: k == null ? kg : k }); }); });
+    L.sort((a, b) => (a.k - b.k) || (a.gi - b.gi) || (a.ei - b.ei)); }
+  else G.forEach((pi, gi) => ru.def.partes[pi].equipos.forEach((e, ei) => L.push({ pi, ei })));
+  const r = L.map(x => [x.pi, x.ei]); ORDE.set(ru, r); return r; };
+const enOrden = (ru, fn) => ordEq(ru).forEach(([pi, ei]) => fn(ru.def.partes[pi], pi, ru.def.partes[pi].equipos[ei], ei));
 // Equipo guardado: ya está en el servidor (lo hizo él u otro técnico) o en la cola del celular sin enviar
 // Vínculo con el plan (ej. "Control general" de mochilas e inodoros): no se ve ni se carga, cuenta como hecho
 // 13/11/2026 (JT): el técnico ve solo lo que corresponde según el plan. Un equipo que en esta OT no tiene ninguna
@@ -1492,16 +1502,17 @@ function irAlSiguiente(o, ru, c, msg){
     sig = orden.find(([pi, ei]) => !guardadoPor(o, pi, ei)) || null;
     if (sig && salaDe(sig[0], sig[1]) !== act) msg += ' · ' + act.n + ' completa: seguí en ' + salaDe(sig[0], sig[1]).n;
   }
-  enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x) && (ordP(ru).indexOf(pi) > ordP(ru).indexOf(c.parte) || (pi === c.parte && ei > c.eq))) sig = [pi, ei]; });
+  const LE = ordEq(ru), aqui = LE.findIndex(([pi, ei]) => pi === c.parte && ei === c.eq);
+  enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x) && LE.findIndex(([a, b]) => a === pi && b === ei) > aqui) sig = [pi, ei]; });
   enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei) && ladoOk(o, x)) sig = [pi, ei]; });
   enOrden(ru, (pp, pi, x, ei) => { if (!sig && !guardadoPor(o, pi, ei)) sig = [pi, ei]; }); // del lado elegido no queda nada: sigue con el otro
   const [h, t] = avanceOt(o);
   toast(msg + (h === t ? ' · OT completa' : ''));
   if (sig){ c.parte = sig[0]; c.eq = sig[1]; } else { E.ot = null; E.pantalla = 'inicio'; }
-  // Guardado un equipo, la pantalla queda en el equipo siguiente (JT, 16/12/2026: con muchos grupos arriba "vuelve al inicio"
-  // y el técnico tenía que bajar cada vez): arriba solo si no hay botones de grupos/equipos que saltear
-  E.msg = ''; dibujar(); const ancla = sig && document.querySelector('main .h-eq');
-  if (ancla && ancla.getBoundingClientRect().top + window.scrollY > window.innerHeight * 0.4) ancla.scrollIntoView({ block: 'start' }); else window.scrollTo(0, 0);
+  // Guardado un equipo, la pantalla queda donde estaba, ya con el equipo siguiente (JT, 16/12/2026: "vuelve al inicio, debería
+  // quedarse en esa posición"); arriba solo al terminar la OT
+  const y = window.scrollY; E.msg = ''; dibujar();
+  if (sig) window.scrollTo(0, Math.min(y, Math.max(0, document.documentElement.scrollHeight - window.innerHeight))); else window.scrollTo(0, 0);
   sincronizar();
 }
 
@@ -2047,7 +2058,7 @@ function dibujar(){
   app.innerHTML = v();
   // Plano de la falla (OT correctiva): al dibujarse, se centra en la falla elegida (sin onload en el HTML: la app va dentro de una función)
   const imgF = app.querySelector('img[data-falla]'); if (imgF){ const ir = () => ptFallaIr(E.ptFallaI || 0, true); if (imgF.complete) ir(); else imgF.addEventListener('load', ir, { once: true }); }
-  if (foco && document.getElementById(foco)){ const el = document.getElementById(foco); el.focus(); if (el.setSelectionRange && el.value != null) try { el.setSelectionRange(el.value.length, el.value.length); } catch(x){} }
+  if (foco && document.getElementById(foco)){ const el = document.getElementById(foco); el.focus({ preventScroll: true }); /* sin mover la pantalla (JT, 16/12/2026) */ if (el.setSelectionRange && el.value != null) try { el.setSelectionRange(el.value.length, el.value.length); } catch(x){} }
   E.pantallaDibujada = E.pantalla; atrasPreparar(); if (E.pantalla === 'ot') setTimeout(chipsAlElegido, 0);
   const camara = E.pantalla === 'escanear' || (E.pantalla === 'vincular-tec' && !E.vinculando) || (E.pantalla === 'login' && (esTec() ? E.usarTarjeta : !E.bomberoPin));
   if (!camara) pararCamara();
