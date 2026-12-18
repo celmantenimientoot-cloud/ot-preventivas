@@ -67,6 +67,15 @@ label.f input,label.f select,label.f textarea{border:1px solid #b4c2bd;border-ra
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{flex:1;min-height:44px;border:0;background:#fff}.seg button[aria-pressed=true]{background:var(--pri);color:#fff;font-weight:600}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .net-err{background:#fdecea;color:#8a1c14;font-size:13px;padding:8px 12px;border-bottom:1px solid #f3b4ad}
+.pend-fija{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--bad);color:#fff;font-size:14px;font-weight:700;padding:8px 16px;position:sticky;top:0;z-index:30}
+.pend-fija small{display:block;font-weight:500;font-size:12px;opacity:.92}
+.pend-fija button{flex:none;background:#fff;color:var(--bad);border:0;border-radius:9px;padding:8px 14px;min-height:40px;font-weight:800;font-size:14px}
+.benv-fondo{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:90;display:flex;align-items:center;justify-content:center;padding:16px}
+.benv{background:#fff;border-radius:14px;max-width:420px;width:100%;padding:18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.benv .t{font-size:18px;font-weight:800;color:var(--bad-ink)}
+.benv ul{margin:0;padding-left:18px;font-size:14px}
+.benv .big{margin:0}
+.benv .big.sec{font-size:16px;font-weight:700;text-transform:none;letter-spacing:0;color:var(--pri);padding:12px;min-height:52px;border-bottom:2px solid var(--pri)}
 .eq-dist{font-size:22px;font-weight:800;color:#0a6ed1;margin:0 0 6px;letter-spacing:.01em}
 .chips.lado{margin-bottom:6px}.chips.lado button[aria-pressed=true]{background:#1d2d3e;border-color:#1d2d3e;color:#fff}
 .med-q{border-left:4px solid #0a6ed1}.med-q .t{margin-bottom:8px}.med-q .btn{min-height:48px;font-weight:700}.med-q .btn[data-v=si][aria-pressed=true]{background:#107e3e;border-color:#107e3e;color:#fff}.med-q .btn[data-v=no][aria-pressed=true]{background:#e9730c;border-color:#e9730c;color:#fff}
@@ -241,6 +250,39 @@ const esMovimiento = r => r.tipo === 'CORR' && r.ev !== 'fin';
 const pendOtDe = r => r.tipo === 'CORR' ? 'OT ' + r.ot : r.tipo === 'OBSX' ? 'Observación de ' + ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'la recorrida') : r.tipo === 'TERMO' ? ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'Termomecánica') : r.manga ? 'Manga ' + (r.pos || '') : 'Control ' + (r.tipo || '') + ' ' + (r.pos || '');
 const pendInfo = () => { const L = E.cola || [], F = L.filter(r => !esMovimiento(r));
   return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, ''), pendFin: F.length, pendOts: [...new Set(F.map(pendOtDe))].join(', ').slice(0, 300), pendErr: L.length ? String(E.errEnv || '').slice(0, 200) : '' }; };
+// Trabajos terminados sin enviar (JT, 18/12/2026), como SAP/Fracttal: franja roja fija con "Enviar ahora" y, en el celular
+// con señal, no se empieza otra OT (con algo de hace más de 30 min) ni se sale sin enviar. Si el envío falla, deja seguir igual.
+const PEND_VIEJO = 30 * 60000;
+const pendFinales = () => (E.cola || []).filter(r => !esMovimiento(r));
+const tsMs = s => { const d = new Date(String(s || '')); return isNaN(d) ? Date.now() : d.getTime(); };
+const pendViejos = otsem => pendFinales().filter(r => Date.now() - tsMs(r.ts) > PEND_VIEJO && !(otsem && r.otsem === otsem));
+function frenoEnvio(acc, seguir, otsem){ // true = queda frenado (muestra el cuadro)
+  if (!esTec()) return false;
+  const L = acc === 'salir' ? pendFinales() : pendViejos(otsem);
+  if (!L.length || (acc !== 'salir' && !navigator.onLine)) return false;
+  E.bloqEnv = { acc, seguir, otsem, fallo: false }; dibujar(); return true;
+}
+async function benvEnviar(){
+  const b = E.bloqEnv; if (!b) return;
+  await sincronizar(true);
+  if (E.bloqEnv !== b) return;
+  const quedan = b.acc === 'salir' ? pendFinales() : pendViejos(b.otsem);
+  if (!quedan.length){ E.bloqEnv = null; dibujar(); b.seguir(); return; }
+  b.fallo = true; dibujar();
+}
+const benvHtml = () => { const b = E.bloqEnv; if (!b) return '';
+  const L = b.acc === 'salir' ? pendFinales() : pendViejos(b.otsem), ots = [...new Set(L.map(pendOtDe))];
+  if (!L.length){ setTimeout(() => { if (E.bloqEnv === b){ E.bloqEnv = null; dibujar(); b.seguir(); } }, 0); return ''; }
+  const que = b.acc === 'salir' ? 'salir' : 'empezar otra OT';
+  return `<div class="benv-fondo"><div class="benv" role="alertdialog" aria-label="Trabajos sin enviar">
+    <div class="t">⚠ Tenés ${L.length} trabajo${L.length === 1 ? '' : 's'} terminado${L.length === 1 ? '' : 's'} sin enviar</div>
+    <ul>${ots.slice(0, 6).map(o => '<li>' + esc(o) + '</li>').join('')}${ots.length > 6 ? '<li>y ' + (ots.length - 6) + ' más</li>' : ''}</ul>
+    <div class="m">Antes de ${que}, mandalos al sistema. Si no, quedan solo en este celular y el supervisor no los ve.</div>
+    ${b.fallo ? `<div class="aviso err" role="alert">No se pudo enviar${E.errEnv ? ': ' + esc(String(E.errEnv).slice(0, 120)) : ''}. Quedan guardados en el celular y se vuelven a intentar solos.</div>` : ''}
+    ${!E.online ? '<div class="aviso p-w">Sin señal: buscá señal o wifi y tocá Enviar ahora.</div>' : ''}
+    <button class="big" data-a="benv-enviar" style="background:var(--ok)" ${E.enviando || !E.online ? 'disabled' : ''}>${E.enviando ? '⏳ Enviando…' : '📤 Enviar ahora'}</button>
+    ${b.fallo ? `<button class="big sec" data-a="benv-igual">${b.acc === 'salir' ? 'Salir igual (queda guardado en el celular)' : 'Empezar igual (queda guardado en el celular)'}</button>` : ''}
+    <button class="big sec" data-a="benv-volver">Volver</button></div></div>`; };
 const conClaveDe = (tab, c) => Object.assign({ tablet: tab.id, clave: tab.clave }, pendInfo(), c);
 const conClave = c => conClaveDe(E.tablet, c);
 async function guardarCatalogo(j){
@@ -774,8 +816,12 @@ function barra(titulo, sub, boton){
   return `<div class="bar"><div class="t"><b>${esc(titulo)}</b><small>${sub}</small></div>${boton || ''}</div>
   <div class="net ${E.online ? 'ok' : ''}"><span>● ${E.online ? (E.enviando ? 'Con señal · enviando…' : 'Con señal') : 'Sin señal · trabajando en ' + (esTec() ? 'el celular' : 'la tablet')}</span>
   <span>${E.cola.length ? `${E.cola.length} sin enviar${E.online && !E.enviando ? ' · <button data-a="sync">Enviar</button>' : ''}` : 'Todo enviado'}</span></div>
-  ${E.cola.length && E.errEnv && !E.enviando ? `<div class="net-err" role="alert">⚠ No se pudo enviar: ${esc(String(E.errEnv).slice(0, 140))}. Queda guardado en el celular y se vuelve a intentar solo; si sigue, avisá al supervisor.</div>` : ''}`;
+  ${E.cola.length && E.errEnv && !E.enviando ? `<div class="net-err" role="alert">⚠ No se pudo enviar: ${esc(String(E.errEnv).slice(0, 140))}. Queda guardado en el celular y se vuelve a intentar solo; si sigue, avisá al supervisor.</div>` : ''}
+  ${pendFijaHtml()}${benvHtml()}`;
 }
+// Franja roja fija mientras haya trabajos terminados sin enviar (JT, 18/12/2026)
+const pendFijaHtml = () => { const n = pendFinales().length; if (!n) return '';
+  return `<div class="pend-fija" role="alert"><span>⚠ ${n} trabajo${n === 1 ? '' : 's'} terminado${n === 1 ? '' : 's'} sin enviar<small>${E.enviando ? 'Enviando…' : E.online ? 'Tocá Enviar ahora y esperá a que diga "Todo enviado"' : 'Sin señal: se envían solos cuando vuelva'}</small></span>${E.online ? `<button data-a="sync" ${E.enviando ? 'disabled' : ''}>${E.enviando ? '⏳' : 'Enviar ahora'}</button>` : ''}</div>`; };
 // Lo que quedó sin enviar en otro celular u otra copia de la app (ícono o navegador): para que no se pierda (28/11/2026)
 const avisoPend = () => E.avisoPend ? `<div class="aviso p-w" role="alert"><b>Ojo: en otro celular o en la otra copia de la app (el ícono o el navegador) te quedaron cosas sin enviar</b> (${esc(E.avisoPend)}). Abrí esa y dejala con señal hasta que diga "Todo enviado". <button class="btn" data-a="pend-ok" style="margin-top:6px">Entendido</button></div>` : '';
 const aviso = () => (E.msg ? `<div class="aviso err" role="alert">${esc(E.msg)}</div>` : '')
@@ -2202,8 +2248,8 @@ document.addEventListener('click', async ev => {
   if (a === 'otra-abrir'){ E.otraAbierta = E.ot.id; E.otraTxt = ''; dibujar(); setTimeout(() => { const x = document.getElementById('otra-obs'); if (x){ x.focus(); x.scrollIntoView({ block: 'center' }); } }, 50); return; }
   if (a === 'otra-no'){ E.otraAbierta = ''; E.otraTxt = ''; dibujar(); return; }
   if (a === 'otra-ok'){ otraObsAgregar(); return; }
-  if (a === 'corr-empezar'){ corrEmpezar(); return; }
-  if (a === 'corr-cambiar'){ corrCambiar(t.dataset.ev); return; }
+  if (a === 'corr-empezar'){ if (frenoEnvio('empezar', corrEmpezar)) return; corrEmpezar(); return; }
+  if (a === 'corr-cambiar'){ const ev = t.dataset.ev, ir = () => corrCambiar(ev); if (ev !== 'reanuda' && frenoEnvio('empezar', ir)) return; ir(); return; }
   if (a === 'corr-ir'){ E.corrOt = t.dataset.ot; E.ptFallaI = 0; E.corrPausando = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'sup-curso'){ supAccion(t.dataset.acc, t.dataset.ot); return; }
   if (a === 'corr-terminar'){ corrTerminar(); return; }
@@ -2230,11 +2276,12 @@ document.addEventListener('click', async ev => {
   if (a === 'sup-ot'){ E.supOt = t.dataset.ot; E.pantalla = 'corrSupOt'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'sup-cerrar' || a === 'sup-relevante' || a === 'sup-devolver'){ supAccion(a.slice(4) === 'cerrar' ? 'cerrar' : a.slice(4)); return; }
   if (a === 'tec-filtro-no'){ E.fTipo = ''; E.fPiso = ''; E.fRut = ''; dibujar(); return; }
-  if (a === 'abrir-ot'){ E.ot = { id: t.dataset.id, parte: 0, eq: 0 }; // abre en el primer equipo que falta (JT, 28/11/2026: "le sacaron la hoja" = estaba en otra hoja, fuera de la pantalla)
-    { const o = T_().ots.find(x => x.id === t.dataset.id), ru = o && T_().rutinas[o.rutina]; let s0 = null;
+  if (a === 'abrir-ot'){ const id = t.dataset.id, ir = () => { E.ot = { id, parte: 0, eq: 0 }; // abre en el primer equipo que falta (JT, 28/11/2026: "le sacaron la hoja" = estaba en otra hoja, fuera de la pantalla)
+    { const o = T_().ots.find(x => x.id === id), ru = o && T_().rutinas[o.rutina]; let s0 = null;
       if (ru) enOrden(ru, (pp, pi, x, ei) => { if (!s0 && !esVinc(o, pi, ei) && !guardadoPor(o, pi, ei)) s0 = [pi, ei]; });
       if (s0){ E.ot.parte = s0[0]; E.ot.eq = s0[1]; } }
-    E.pantalla = 'ot'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
+    E.pantalla = 'ot'; E.msg = ''; dibujar(); window.scrollTo(0, 0); };
+    if (frenoEnvio('empezar', ir, id)) return; ir(); return; }
   if (a === 'parte'){ E.ot.parte = +t.dataset.i; E.ot.eq = 0; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'equipo'){ E.ot.eq = +t.dataset.i; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'ir'){ E.ot.parte = +t.dataset.p; E.ot.eq = +t.dataset.i; dibujar(); window.scrollTo(0, 0); return; }
@@ -2309,7 +2356,10 @@ document.addEventListener('click', async ev => {
   if (a === 'pin-volver'){ E.bomberoPin = ''; E.pin = ''; E.msg = ''; dibujar(); return; }
   if (a === 'sync'){ sincronizar(true); return; }
   if (a === 'actualizar'){ t.disabled = true; toast('Actualizando la lista…'); await actualizarSola(); dibujar(); toast(E.errBajar ? 'No se pudo actualizar' : 'Lista actualizada'); return; }
-  if (a === 'salir'){ salir(); return; }
+  if (a === 'salir'){ if (frenoEnvio('salir', salir)) return; salir(); return; }
+  if (a === 'benv-enviar'){ benvEnviar(); return; }
+  if (a === 'benv-igual'){ const b = E.bloqEnv; E.bloqEnv = null; dibujar(); if (b) b.seguir(); return; }
+  if (a === 'benv-volver'){ E.bloqEnv = null; dibujar(); return; }
   if (a === 'inicio'){ E.pantalla = 'inicio'; E.ot = null; E.msg = ''; dibujar(); return; }
   if (a === 'escanear'){ E.pantalla = 'escanear'; E.msg = ''; dibujar(); return; }
   if (a === 'buscar'){ E.pantalla = 'buscar'; E.soloSust = false; E.msg = ''; dibujar(); return; }
