@@ -219,10 +219,17 @@ document.addEventListener('input', ev => { const el = ev.target;
 function toast(t){ let el = document.querySelector('.toast'); if (!el){ el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); } el.textContent = t; clearTimeout(toast.t); toast.t = setTimeout(() => el.remove(), 3000); }
 
 /* ---------- servidor ---------- */
+// Envío que no contesta se corta (JT, 18/12/2026: un envío colgado dejaba al celular sin mandar nada hasta cerrar la app)
+const ESPERA_ENVIO = 120000, ESPERA_PEDIDO = 60000;
 async function enviar(cuerpo){
   if (window.SIM_DOPOST) return window.SIM_DOPOST(cuerpo); // simulador de pruebas
   if (!/^https:\/\/script\.google\.com\//.test(SERVIDOR)) throw new Error('Falta configurar la dirección del servidor en la app.');
-  const r = await fetch(SERVIDOR, { method: 'POST', body: JSON.stringify(cuerpo) }); // texto plano: sin consulta previa (CORS)
+  const ctl = typeof AbortController === 'function' ? new AbortController() : null, ms = cuerpo && cuerpo.op === 'subir' ? ESPERA_ENVIO : ESPERA_PEDIDO;
+  const tm = ctl ? setTimeout(() => ctl.abort(), ms) : null;
+  let r;
+  try { r = await fetch(SERVIDOR, { method: 'POST', body: JSON.stringify(cuerpo), signal: ctl ? ctl.signal : undefined }); } // texto plano: sin consulta previa (CORS)
+  catch(e){ if (e && e.name === 'AbortError') throw new Error('el sistema no contestó en ' + Math.round(ms / 1000) + ' segundos (se vuelve a intentar solo)'); throw new Error('sin conexión con el sistema (' + (e && e.message || e) + ')'); }
+  finally { if (tm) clearTimeout(tm); }
   if (!r.ok) throw new Error('El servidor respondió ' + r.status);
   const j = await r.json();
   if (j.error) throw new Error(j.error);
@@ -233,7 +240,7 @@ async function enviar(cuerpo){
 const esMovimiento = r => r.tipo === 'CORR' && r.ev !== 'fin';
 const pendOtDe = r => r.tipo === 'CORR' ? 'OT ' + r.ot : r.tipo === 'OBSX' ? 'Observación de ' + ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'la recorrida') : r.tipo === 'TERMO' ? ((T_().ots.find(o => o.id === r.otsem) || {}).nombre || 'Termomecánica') : r.manga ? 'Manga ' + (r.pos || '') : 'Control ' + (r.tipo || '') + ' ' + (r.pos || '');
 const pendInfo = () => { const L = E.cola || [], F = L.filter(r => !esMovimiento(r));
-  return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, ''), pendFin: F.length, pendOts: [...new Set(F.map(pendOtDe))].join(', ').slice(0, 300) }; };
+  return { pend: L.length, pendDesde: L.reduce((m, r) => !m || String(r.ts || '') < m ? String(r.ts || '') : m, ''), pendFin: F.length, pendOts: [...new Set(F.map(pendOtDe))].join(', ').slice(0, 300), pendErr: L.length ? String(E.errEnv || '').slice(0, 200) : '' }; };
 const conClaveDe = (tab, c) => Object.assign({ tablet: tab.id, clave: tab.clave }, pendInfo(), c);
 const conClave = c => conClaveDe(E.tablet, c);
 async function guardarCatalogo(j){
@@ -260,15 +267,17 @@ async function bajar(){
 }
 async function sincronizar(manual){
   const tab = E.tablet || E.tabletVieja; // con la vinculación vieja, si lo dieron de baja y le quedó algo (28/11/2026)
+  if (E.enviando && Date.now() - (E.envT || 0) > ESPERA_ENVIO + 30000) E.enviando = false; // nunca queda trabado
   if (E.enviando || !tab) return;
   E.cola = await DB.cola();
   if (!navigator.onLine){ if (manual) toast('Sin señal: se envía solo cuando vuelva'); return; }
-  E.enviando = true; dibujar();
+  E.enviando = true; E.envT = Date.now(); dibujar();
+  DB.set('enviandoHasta', Date.now() + ESPERA_ENVIO + 15000).catch(() => {}); // el envío en segundo plano (sw.js) espera a que termine este
   try {
     while (E.cola.length){
       let lote = []; // un registro con video va solo (pesa ~2 MB); los demás, de a LOTE
       for (const r of E.cola){ if (r.video || (r.fotos && Object.keys(r.fotos).length)){ if (!lote.length) lote = [r]; break; } lote.push(r); if (lote.length >= LOTE) break; }
-      const j = await enviar(conClaveDe(tab, { op: 'subir', registros: lote }));
+      E.envT = Date.now(); const j = await enviar(conClaveDe(tab, { op: 'subir', registros: lote }));
       for (const uid of j.recibidos || []) await DB.quitar(uid);
       if (tab === E.tablet) await guardarCatalogo(j);
       E.cola = await DB.cola();
@@ -277,8 +286,8 @@ async function sincronizar(manual){
     }
     if (!E.cola.length){ E.errEnv = ''; if (E.tabletVieja){ E.tabletVieja = null; DB.del('tabletVieja'); } if (E.tablet) await bajar(); }
     if (manual) toast(E.cola.length ? 'Quedan ' + E.cola.length + ' sin enviar' + (E.errEnv ? ': ' + E.errEnv : '') : 'Todo enviado');
-  } catch(e){ if (!sinAcceso(e)){ E.errEnv = e.message || String(e); if (manual) toast('No se pudo enviar: ' + E.errEnv); } }
-  E.enviando = false; dibujar();
+  } catch(e){ if (!sinAcceso(e)){ E.errEnv = e.message || String(e); pedirEnvioDelCelular(); if (manual) toast('No se pudo enviar: ' + E.errEnv); } }
+  E.enviando = false; DB.set('enviandoHasta', 0).catch(() => {}); dibujar();
 }
 
 /* ---------- cámara y QR (lector del navegador: Chrome en Android) ---------- */
@@ -2401,14 +2410,23 @@ document.addEventListener('change', ev => {
 });
 // Actualización automática: manda lo pendiente y baja bomberos, equipos y avance. Sin botón: pasa sola cada vez que hay señal.
 async function actualizarSola(){
-  if (!navigator.onLine || !E.tablet || E.enviando) return;
-  await sincronizar(); await bajar();
+  if (!navigator.onLine || !E.tablet) return;
+  await sincronizar(); if (E.enviando) return; await bajar();
   // Solo se redibuja donde no se está cargando nada (el control de un equipo no se toca)
   if (E.pantalla === 'login' || E.pantalla === 'inicio' || E.pantalla === 'buscar') dibujar();
 }
 window.addEventListener('online', () => { E.online = true; dibujar(); actualizarSola(); });
 window.addEventListener('offline', () => { E.online = false; dibujar(); });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') actualizarSola(); }); // al volver a abrir la app
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') actualizarSola(); else enviarEnSegundoPlano(); }); // al volver a abrir la app
+// Segundo plano (JT, 18/12/2026): al minimizar la app con cosas sin enviar, se manda en ese momento y se le pide al celular
+// (Chrome en Android) que lo mande él cuando haya señal aunque la app quede cerrada (sw.js, evento "sync"). En iPhone no existe.
+function pedirEnvioDelCelular(){ try { if ('serviceWorker' in navigator && navigator.serviceWorker.ready) navigator.serviceWorker.ready.then(r => r.sync && r.sync.register('enviar-cola')).catch(() => {}); } catch(e){} }
+function enviarEnSegundoPlano(){
+  if (!(E.cola || []).length) return;
+  if ('serviceWorker' in navigator && 'SyncManager' in window) pedirEnvioDelCelular(); // Android: lo manda el celular (sw.js)
+  else if (navigator.onLine) sincronizar();
+}
+window.addEventListener('pagehide', enviarEnSegundoPlano);
 setInterval(() => { if (navigator.onLine && E.cola.length) sincronizar(); }, 60000);
 // Técnico en "Mis OT" con la app abierta (11/11/2026): la lista se baja sola cada 5 minutos. Antes solo al entrar o al
 // volver a la app, y una OT asignada mientras tanto (o de otra instalación: las carpetas) no aparecía hasta salir y entrar
