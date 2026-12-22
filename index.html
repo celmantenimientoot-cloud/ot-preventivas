@@ -322,6 +322,15 @@ async function devPrecargar(){ // una sola vez por devolución: lo que ya corrig
 }
 const eqNomDe = e => [e.cod, e.den || e.nombre].filter(Boolean).join(' · ');
 // Lo que terminó hoy y todavía puede pedir: preventivos equipo por equipo y correctivos en manos del supervisor
+// "Ya corregí todo" (JT, 22/12/2026): lo que hay en la lista en ese momento no se ofrece más; si después termina otra OT, esa sí aparece
+const recuOcultas = () => (E.recuListo && E.recuListo.dia === hoyIso() && E.recuListo.L) || [];
+const recuK = { corr: o => 'c|' + o.ot, prev: (o, k) => 'p|' + o.id + '|' + k };
+function recuVer(){ const H = recuOcultas(), L = paraCorregir(); if (!H.length || E.recuTodas) return L;
+  return { corr: L.corr.filter(o => H.indexOf(recuK.corr(o)) < 0), prev: L.prev.map(x => Object.assign({}, x, { eqs: x.eqs.filter(e => H.indexOf(recuK.prev(x.o, e.k)) < 0) })).filter(x => x.eqs.length) }; }
+async function recuListo(){
+  const L = paraCorregir(); E.recuListo = { dia: hoyIso(), L: L.corr.map(recuK.corr).concat(...L.prev.map(x => x.eqs.map(e => recuK.prev(x.o, e.k)))) };
+  E.recu = null; E.recuMot = ''; E.recuTodas = false; E.msg = ''; await DB.set('recuListo', E.recuListo); E.pantalla = 'inicio'; dibujar(); window.scrollTo(0, 0); toast('Listo: la lista ya no aparece');
+}
 function paraCorregir(){
   if (!E.cat || !esTec() || String(E.cat.bajado || '').slice(0, 10) !== hoyIso()) return { prev: [], corr: [] };
   const prev = T_().ots.map(o => { const ru = T_().rutinas[o.rutina]; if (!ru) return null;
@@ -330,10 +339,12 @@ function paraCorregir(){
   const mio = (E.cat.bomberos.find(b => b.id === E.sesion.id) || {}).ini;
   return { prev, corr: CORR().filter(o => o.st && o.st.estado === 'terminada' && String(o.st.fin).slice(0, 10) === hoyIso() && (!mio || o.st.tec === mio)) };
 }
-function btnCorregir(){ const L = paraCorregir(), n = L.prev.length + L.corr.length;
-  return n ? `<button class="card hist-btn" data-a="recu-lista" style="margin-top:14px"><span class="ico">✏️</span><div><div class="t" style="font-size:16px">Corregir una OT que terminé hoy</div><div class="m">¿Te equivocaste en algo? Te vuelve con lo que cargaste · ${n} OT</div></div></button>` : ''; }
+function btnCorregir(){ E.recuTodas = false; const L = recuVer(), n = L.prev.length + L.corr.length, T = paraCorregir();
+  return n ? `<button class="card hist-btn" data-a="recu-lista" style="margin-top:14px"><span class="ico">✏️</span><div><div class="t" style="font-size:16px">Corregir una OT que terminé hoy</div><div class="m">¿Te equivocaste en algo? Te vuelve con lo que cargaste · ${n} OT</div></div></button>
+    <button class="btn" data-a="recu-listo" style="width:100%;margin-top:8px">✔ Ya corregí todo</button>`
+    : T.prev.length + T.corr.length ? '<p class="m" style="margin:16px 0 0;text-align:center"><button data-a="recu-lista" data-todas="1" style="background:none;border:0;color:var(--muted);font:inherit;text-decoration:underline;min-height:44px">¿Te equivocaste en algo de hoy?</button></p>' : ''; }
 function vCorregir(){
-  const R = E.recu, L = paraCorregir();
+  const R = E.recu, L = recuVer();
   const cab = barra('✏️ Corregir una OT', 'Terminadas hoy', '<button data-a="inicio">Volver</button>') + `<main>${aviso()}`;
   if (R) return cab + `<div class="card"><div class="m">${R.clase === 'corr' ? 'OT correctiva' : 'OT preventiva'}</div><div class="t" style="font-size:17px">${esc(R.nom)}</div></div>
     <label class="f">¿Qué hay que corregir?<textarea id="recu-mot" rows="3" maxlength="240" placeholder="Ej.: anoté mal la lectura del medidor">${esc(E.recuMot || '')}</textarea></label>
@@ -347,7 +358,8 @@ function vCorregir(){
     ${L.prev.length ? `<h2 style="margin:14px 0 6px">🗓️ Preventivos</h2>${L.prev.map(x => { const tit = (otNum(x.ru.def) ? 'OT N° ' + otNum(x.ru.def) + ' · ' : '') + titPlan(x.ru.def, x.o.nombre);
       return x.eqs.length === 1 ? bt('prev', x.o.id, x.eqs[0].k, tit, esc(x.eqs[0].nom))
         : `<details class="card"><summary class="t" style="min-height:44px;cursor:pointer">${esc(tit)}<div class="m">${x.eqs.length} equipos guardados hoy · tocá para elegir cuál</div></summary>${x.eqs.map(e => `<button class="btn" data-a="recu-elegir" data-clase="prev" data-id="${esc(x.o.id)}" data-eq="${e.k}" data-nom="${esc(e.nom)}" style="width:100%;text-align:left;margin-top:6px">${esc(e.nom)}</button>`).join('')}</details>`; }).join('')}` : ''}
-    ${L.corr.length + L.prev.length ? '' : '<div class="aviso p-i">No hay OT tuyas terminadas hoy para corregir. Si es de otro día o el supervisor ya la cerró, pedísela al supervisor.</div>'}</main>`;
+    ${L.corr.length + L.prev.length ? '' : '<div class="aviso p-i">No hay OT tuyas terminadas hoy para corregir. Si es de otro día o el supervisor ya la cerró, pedísela al supervisor.</div>'}
+    ${(L.corr.length + L.prev.length) && !E.recuTodas ? '<button class="big" data-a="recu-listo" style="margin-top:16px">✔ Ya corregí todo</button><p class="m" style="margin:6px 0 0;text-align:center">Saca esta lista del inicio. Tus OT quedan enviadas como están.</p>' : ''}</main>`;
 }
 async function recuPedir(){
   const R = E.recu, motivo = String(E.recuMot || '').trim(); if (!R || !motivo || E.recuYendo) return;
@@ -2339,7 +2351,8 @@ document.addEventListener('click', async ev => {
   if (a === 'corr-ir'){ E.corrOt = t.dataset.ot; E.ptFallaI = 0; E.corrPausando = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'sup-curso'){ supAccion(t.dataset.acc, t.dataset.ot); return; }
   if (a === 'corr-terminar'){ corrTerminar(); return; }
-  if (a === 'recu-lista'){ E.recu = null; E.recuMot = ''; E.pantalla = 'corregir'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
+  if (a === 'recu-listo'){ recuListo(); return; }
+  if (a === 'recu-lista'){ E.recu = null; E.recuTodas = !!t.dataset.todas; E.recuMot = ''; E.pantalla = 'corregir'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'recu-elegir'){ E.recu = { clase: t.dataset.clase, id: t.dataset.id, eq: t.dataset.eq, nom: t.dataset.nom }; E.recuMot = ''; E.pantalla = 'corregir'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'recu-no'){ E.recu = null; E.recuMot = ''; E.msg = ''; dibujar(); return; }
   if (a === 'recu-ok'){ recuPedir(); return; }
@@ -2588,7 +2601,7 @@ setInterval(actualizarSola, 120000);
   E.cola = await DB.cola();
   E.borr = await DB.get('borradores') || {};
   E.reloj = await DB.get('reloj') || {}; E.vistas = await DB.get('vistas') || {};
-  try { await corrRecuperar(); } catch(e){}
+  try { await corrRecuperar(); E.recuListo = await DB.get('recuListo') || null; } catch(e){}
   try { E.sesion = JSON.parse(sessionStorage.getItem('sesion') || (esTec() ? localStorage.getItem('sesion') : null)); } catch(e){}
   if (!E.tablet || !E.cat){ E.pantalla = E.tablet && E.tablet.tipo !== 'cel' ? 'vincular' : 'vincular-tec'; dibujar(); return; }
   if (E.sesion && !(E.cat.bomberos || []).some(b => b.id === E.sesion.id)) E.sesion = null;
