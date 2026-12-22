@@ -301,9 +301,65 @@ async function guardarCatalogo(j){
     modo: j.modo || '', termo: j.termo || null, deposito: j.deposito || '', corr: j.corr || [], corrCerrar: j.corrCerrar || null, corrCurso: j.corrCurso || null, sup: !!j.sup, ext: j.ext || [], otrosPend: j.otrosPend || [] };
   (E.cola || []).forEach(r => depLocal(r)); // lo del depósito que todavía no se envió
   (E.cola || []).filter(r => r.manga).forEach(r => { const eq = (E.cat.equipos || []).find(e => esNicho(e) && e.pos === r.pos); if (eq) mangaLocal(eq, r.manga, r.ts); });
+  await devPrecargar();
   await DB.set('catalogo', E.cat);
   // Si al bombero lo dieron de baja, se le cierra la sesión (lo que ya guardó se envía igual)
   if (E.sesion && !E.cat.bomberos.some(b => b.id === E.sesion.id)){ salir(); toast('Tu usuario fue dado de baja: avisá al supervisor'); }
+}
+/* Corregir una OT ya terminada (JT, 22/12/2026: "FS indica que se equivocó en una OT y la quiere de vuelta"). El mismo día que la
+   terminó, el técnico la pide desde el celular y le vuelve al instante; después (o si el supervisor ya la cerró o ya creó una OT con lo
+   que observó) la devuelve el supervisor desde la PC. Vuelve con todo lo que había cargado: solo se cambia lo que estaba mal. */
+async function devPrecargar(){ // una sola vez por devolución: lo que ya corrigió en el celular no se pisa
+  let hay = false;
+  ((E.cat.termo || {}).ots || []).forEach(o => { const d = o.dev; if (!d) return; const b = borrador(o.id); b.dev = b.dev || {};
+    Object.keys(d.ant || {}).forEach(k => { if (!d.eqs[k] || b.dev[k] === d.eqs[k] || (o.hechos || {})[k]) return;
+      const a = d.ant[k], pre = k + '|'; Object.keys(b.resp).forEach(x => { if (x.startsWith(pre)) delete b.resp[x]; });
+      Object.keys(a.resp || {}).forEach(id => { b.resp[pre + id] = Object.assign({}, a.resp[id]); });
+      if (a.obs) (b.obsEq = b.obsEq || {})[k] = a.obs;
+      if (Object.keys(a.resp || {}).length) (b.med = b.med || {})[k] = 'si';
+      b.dev[k] = d.eqs[k]; hay = true; }); });
+  if (hay) await DB.set('borradores', E.borr);
+}
+const eqNomDe = e => [e.cod, e.den || e.nombre].filter(Boolean).join(' · ');
+// Lo que terminó hoy y todavía puede pedir: preventivos equipo por equipo y correctivos en manos del supervisor
+function paraCorregir(){
+  if (!E.cat || !esTec() || String(E.cat.bajado || '').slice(0, 10) !== hoyIso()) return { prev: [], corr: [] };
+  const prev = T_().ots.map(o => { const ru = T_().rutinas[o.rutina]; if (!ru) return null;
+    const eqs = Object.keys(o.corrige || {}).filter(k => (o.hechos || {})[k]).map(k => { const [pi, ei] = k.split('|'), e = (ru.def.partes[+pi] || { equipos: [] }).equipos[+ei]; return e ? { k, nom: eqNomDe(e) || 'Equipo' } : null; }).filter(Boolean);
+    return eqs.length ? { o, ru, eqs } : null; }).filter(Boolean);
+  const mio = (E.cat.bomberos.find(b => b.id === E.sesion.id) || {}).ini;
+  return { prev, corr: CORR().filter(o => o.st && o.st.estado === 'terminada' && String(o.st.fin).slice(0, 10) === hoyIso() && (!mio || o.st.tec === mio)) };
+}
+function btnCorregir(){ const L = paraCorregir(), n = L.prev.length + L.corr.length;
+  return n ? `<button class="card hist-btn" data-a="recu-lista" style="margin-top:14px"><span class="ico">✏️</span><div><div class="t" style="font-size:16px">Corregir una OT que terminé hoy</div><div class="m">¿Te equivocaste en algo? Te vuelve con lo que cargaste · ${n} OT</div></div></button>` : ''; }
+function vCorregir(){
+  const R = E.recu, L = paraCorregir();
+  const cab = barra('✏️ Corregir una OT', 'Terminadas hoy', '<button data-a="inicio">Volver</button>') + `<main>${aviso()}`;
+  if (R) return cab + `<div class="card"><div class="m">${R.clase === 'corr' ? 'OT correctiva' : 'OT preventiva'}</div><div class="t" style="font-size:17px">${esc(R.nom)}</div></div>
+    <label class="f">¿Qué hay que corregir?<textarea id="recu-mot" rows="3" maxlength="240" placeholder="Ej.: anoté mal la lectura del medidor">${esc(E.recuMot || '')}</textarea></label>
+    <p class="m" style="margin:0">Te vuelve con todo lo que habías cargado: cambiás lo que está mal y la enviás de nuevo. El supervisor ve que la corregiste.</p>
+    ${E.online ? '' : '<div class="aviso err" style="margin-top:8px">Sin señal: para pedirla hace falta internet.</div>'}
+    <button class="big" id="recu-ok" data-a="recu-ok" style="margin-top:12px" ${E.online && !E.recuYendo && String(E.recuMot || '').trim() ? '' : 'disabled'}>${E.recuYendo ? 'Pidiendo la OT…' : 'Pedir la OT para corregirla'}</button>
+    <button class="btn" data-a="recu-no" style="width:100%;margin-top:8px">Cancelar</button></main>`;
+  const bt = (clase, id, eq, nom, ley) => `<button class="card" data-a="recu-elegir" data-clase="${clase}" data-id="${esc(id)}" data-eq="${esc(eq)}" data-nom="${esc(nom)}" style="text-align:left;width:100%;cursor:pointer"><div class="t">${esc(nom)}</div><div class="m">${ley}</div></button>`;
+  return cab + `<p class="m" style="margin:0 0 10px">Tocá la que querés corregir. Se puede hasta el final del día; después, pedísela al supervisor.</p>
+    ${L.corr.length ? `<h2 style="margin:4px 0 6px">🔧 Correctivos</h2>${L.corr.map(o => bt('corr', o.ot, '', 'OT ' + o.ot + ' · ' + o.desc, 'Terminada ' + esc(String(o.st.fin).slice(11, 16)))).join('')}` : ''}
+    ${L.prev.length ? `<h2 style="margin:14px 0 6px">🗓️ Preventivos</h2>${L.prev.map(x => { const tit = (otNum(x.ru.def) ? 'OT N° ' + otNum(x.ru.def) + ' · ' : '') + titPlan(x.ru.def, x.o.nombre);
+      return x.eqs.length === 1 ? bt('prev', x.o.id, x.eqs[0].k, tit, esc(x.eqs[0].nom))
+        : `<details class="card"><summary class="t" style="min-height:44px;cursor:pointer">${esc(tit)}<div class="m">${x.eqs.length} equipos guardados hoy · tocá para elegir cuál</div></summary>${x.eqs.map(e => `<button class="btn" data-a="recu-elegir" data-clase="prev" data-id="${esc(x.o.id)}" data-eq="${e.k}" data-nom="${esc(e.nom)}" style="width:100%;text-align:left;margin-top:6px">${esc(e.nom)}</button>`).join('')}</details>`; }).join('')}` : ''}
+    ${L.corr.length + L.prev.length ? '' : '<div class="aviso p-i">No hay OT tuyas terminadas hoy para corregir. Si es de otro día o el supervisor ya la cerró, pedísela al supervisor.</div>'}</main>`;
+}
+async function recuPedir(){
+  const R = E.recu, motivo = String(E.recuMot || '').trim(); if (!R || !motivo || E.recuYendo) return;
+  E.recuYendo = true; E.msg = ''; dibujar();
+  try {
+    await guardarCatalogo(await enviar(conClave({ op: 'recuperar', clase: R.clase, id: R.id, eq: R.eq, motivo })));
+    E.recu = null; E.recuMot = '';
+    if (R.clase === 'corr'){ E.corrOt = R.id; E.pantalla = 'corrOt'; }
+    else { const [pi, ei] = R.eq.split('|'); E.ot = { id: R.id, parte: +pi, eq: +ei }; E.pantalla = 'ot'; }
+    toast('Ya la tenés: corregí lo que está mal y volvé a enviarla');
+  } catch(e){ if (!sinAcceso(e)) E.msg = e.message; }
+  E.recuYendo = false; dibujar(); window.scrollTo(0, 0);
 }
 function sinAcceso(e){
   if (!/TABLET_SIN_ACCESO/.test(e.message)) return false;
@@ -1058,7 +1114,7 @@ const esTec = () => !!(E.tablet && E.tablet.tipo === 'cel');
 const T_ = () => (E.cat && E.cat.termo) || { ots: [], rutinas: {}, abiertas: {} };
 // Recorrida diaria: solo la de hoy (JT, 09/12/2026). La de un día que pasó ya no aplica y no se muestra, aunque el celular
 // no haya tenido señal para bajar la lista nueva (el servidor tampoco la manda)
-const otVigente = o => { const m = String(o.id || '').match(/\|RG-[^|]*\|(\d{4}-\d{2}-\d{2})$/); return !m || m[1] === hoyIso(); };
+const otVigente = o => { const m = String(o.id || '').match(/\|RG-[^|]*\|(\d{4}-\d{2}-\d{2})$/); return !m || m[1] === hoyIso() || !!o.dev; }; // la devuelta para corregir se ve aunque sea de otro día
 // Mensuales siempre; las especiales, semestrales y anuales solo si el plan las marca esa semana para ese equipo
 // (ot.tipos: amarillo E, azul S, naranja A, lo calcula el servidor con el color del plan). Sin dato, la regla de antes.
 const tocaTarea = (ru, ot, tipo) => it => { const f = Number(it.frec) || 30; if (ru.sem || f <= 31) return true; if (!tipo) return ot.anual || f < 360; if (ot.anual || tipo === 'A') return true; return f >= 330 ? false : f >= 170 ? tipo === 'S' : tipo === 'E'; };
@@ -1236,6 +1292,7 @@ function vInicioTec(){
       <div class="m">Sin técnico, asignadas y cómo van las que están en curso · necesita señal</div></button>` : ''}
     ${corrCarpetas() || (insts.length || E.cat.sup ? '' : '<div class="aviso p-i">✔ No tenés OT pendientes. Cuando te asignen correctivos o preventivos, aparecen acá solas (con señal).</div>')}
     ${insts.length ? `<h2 style="margin:14px 0 2px">🗓️ Mantenimiento preventivo</h2><p class="m" style="margin:0 0 10px">Elegí la instalación</p>${insts.map(carpeta).join('')}` : ''}
+    ${btnCorregir()}
     ${pieLista()}</main>`;
   }
   const enCarpeta = insts.length ? E.inst : '';
@@ -1263,7 +1320,7 @@ function vInicioTec(){
     ${E.fTipo || E.fPiso || E.fRut ? `<div class="m" style="margin:-4px 0 8px">Mostrando ${L.length} de ${L0.length} · <button class="lnk" data-a="tec-filtro-no" style="background:none;border:0;color:var(--ok);font:inherit;text-decoration:underline;padding:0">ver todas</button></div>` : ''}` : '';
   const card = o => {
     const ru = T_().rutinas[o.rutina] || {}, [h, t] = avanceOt(o), sinEnviar = enCola(o.id);
-    const pill = o.estado === 'hecha' ? '<span class="pill p-ok">Hecha</span>' : h === t ? '<span class="pill p-w">Completa · sin enviar</span>'
+    const pill = o.dev ? '<span class="pill p-b">Para corregir</span>' : o.estado === 'hecha' ? '<span class="pill p-ok">Hecha</span>' : h === t ? '<span class="pill p-w">Completa · sin enviar</span>'
       : h ? `<span class="pill p-w">En curso · ${h} de ${t}</span>` : '';
     return `<button class="card" data-a="abrir-ot" data-id="${esc(o.id)}" style="text-align:left;width:100%;cursor:pointer">
       <div class="t">${o.piso ? `<span class="piso">PISO ${esc(pisoVer(o))}</span> · ` : ''}${otNum(ru.def) ? '<b>OT N° ' + esc(otNum(ru.def)) + '</b> · ' : ''}${esc(titPlan(ru.def, o.nombre))} ${escalerasDe(o.nombre, o.ed).map(escPill).join(' ')} ${rutinasOt(o, ru).map(rutPill).join(' ')} ${pill}</div>
@@ -1274,6 +1331,7 @@ function vInicioTec(){
   const I = INST_TEC[enCarpeta];
   return barra(I ? I.ico + ' ' + I.nom : 'Hola, ' + E.sesion.nombre, (I ? 'Mantenimiento preventivo · ' : 'Mis OT · ') + esc(E.tablet.ed), I ? '<button data-a="inst" data-k="">‹ Carpetas</button>' : '<button data-a="salir">Salir</button>') + `<main>${aviso()}
   ${I ? '' : '<button class="card hist-btn" data-a="h-abrir"><span class="ico">🔎</span><div><div class="t" style="font-size:16px">Historial de equipos</div><div class="m">Correctivos y preventivos · buscá por piso, instalación o equipo</div></div></button>'}${filtros}${L.length ? L.map(card).join('') : L0.length ? '<div class="aviso">No hay OT con ese tipo o piso.</div>' : `<div class="aviso p-ok">✔ ${I ? 'Todo hecho en ' + I.nom + '.' : 'No tenés OT por hacer.'} Las nuevas aparecen solas cuando hay señal.</div>`}
+  ${btnCorregir()}
   ${pieLista()}</main>`;
 }
 // Sala técnica (06/11/2026): cada equipo puede tener la sala técnica donde está ("código | nombre | sala técnica" en el
@@ -1355,7 +1413,8 @@ function vOt(){
   const nE = p.secciones.reduce((n, s) => n + s.items.filter(toca).length, 0), hE = p.secciones.reduce((n, s) => n + s.items.filter(toca).filter(it => tareaLista(b.resp[claveT(c.parte, c.eq, it.id)], it)).length, 0);
   const listo = hE === nE;
   return barra((o.piso ? 'PISO ' + pisoVer(o) + ' · ' : '') + (otNum(ru.def) ? 'OT N° ' + otNum(ru.def) + ' · ' : '') + titPlan(ru.def, o.nombre), esc(o.semanaTxt), '<button data-a="inicio">Volver</button>') + `<main>
-  ${o.estado === 'hecha' ? '<div class="aviso p-i">Esta OT ya está terminada. Si hay que corregir algo, avisá al supervisor.</div>' : ''}
+  ${o.estado === 'hecha' ? '<div class="aviso p-i">Esta OT ya está terminada.</div>' : ''}
+  ${o.dev && !cerrado && o.dev.eqs[c.parte + '|' + c.eq] ? `<div class="aviso err"><b>${o.dev.por === (E.cat.bomberos.find(x => x.id === E.sesion.id) || {}).ini ? 'Para corregir:' : 'Devuelta por el supervisor:'}</b> ${esc(o.dev.m)}<div class="m" style="margin-top:4px">Está todo lo que habías cargado: cambiá lo que está mal y guardá de nuevo.${conFoto ? ' Las fotos que ya mandaste quedan.' : ''}</div></div>` : ''}
   ${escalerasDe(o.nombre, o.ed).length ? `<div class="aviso" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">${escalerasDe(o.nombre, o.ed).map(escPill).join('')}</div>` : ''}
   ${(() => { const R = rutinasOt(o, ru); if (!R.length || o.estado === 'hecha') return '';
       const n = k => Object.values(o.tipos || {}).filter(t => t === k).length;
@@ -1375,7 +1434,7 @@ function vOt(){
     ${med === 'no' ? '<p class="m" style="margin:8px 0 0">No hace falta hacer el ensayo: guardalo y seguí con el siguiente piso o lado.</p>' : !med ? '<p class="m" style="margin:8px 0 0">Respondé primero: si tiene medidor, aparecen las tareas del ensayo.</p>' : ''}</div>` : ''}
   ${cerrado && /^SIN MEDIDOR/.test(por) ? '<p class="o">Este lado no tiene medidor: quedó guardado sin ensayo.</p>' : ''}
   ${sinMedQ ? '' : cerrado && /^SIN MEDIDOR/.test(por) ? '' : cerrado && /^SIN ACCESO/.test(por) ? '<p class="o">Quedó sin realizar porque no hubo acceso. Cuando el supervisor coordine el acceso, te lo devuelve y aparece de nuevo para hacerlo.</p>'
-    : cerrado ? '<p class="o">Este equipo ya está guardado. Si hay que corregir algo, avisá al supervisor.</p>' : `<div class="grid2"><button class="btn" data-a="todo-ok">Marcar todo ✔</button><button class="btn" data-a="todo-borrar" ${hE ? '' : 'disabled'}>Desmarcar todo este equipo</button></div>
+    : cerrado ? (o.corrige || {})[c.parte + '|' + c.eq] && (o.hechos || {})[c.parte + '|' + c.eq] && String(E.cat.bajado || '').slice(0, 10) === hoyIso() ? `<p class="o">Este equipo ya está guardado.</p><button class="btn" data-a="recu-elegir" data-clase="prev" data-id="${esc(o.id)}" data-eq="${c.parte}|${c.eq}" data-nom="${esc(eqNomDe(e) || o.nombre)}" style="width:100%">✏️ Me equivoqué: corregir este equipo</button>` : '<p class="o">Este equipo ya está guardado. Si hay que corregir algo, avisá al supervisor.</p>' : `<div class="grid2"><button class="btn" data-a="todo-ok">Marcar todo ✔</button><button class="btn" data-a="todo-borrar" ${hE ? '' : 'disabled'}>Desmarcar todo este equipo</button></div>
     <p class="m" style="margin:0">Para desmarcar una sola tarea, tocá de nuevo el ✔, la ✖ o N/A. <b>N/A = no aplica</b>: esa tarea no existe en este equipo (por ejemplo, no tiene segundo motor). No va como problema: el supervisor la saca de la rutina.</p>`}
   <div>${html}</div>
   ${anuales.length && !cerrado ? `<details><summary class="m">${anuales.length} tareas anuales: no se hacen esta semana</summary>${anuales.map(it => `<div class="it2 m">${esc(it.t)}</div>`).join('')}</details>` : ''}
@@ -1842,8 +1901,8 @@ function vCorrOt(){
   const o = CORR().find(x => x.ot === E.corrOt);
   if (!o){ E.pantalla = 'corr'; return vCorr(); }
   const est = corrEstado(o), fotos = [E.corrFoto[o.ot], (E.corrFoto2 || {})[o.ot]].filter(Boolean), vid = (E.corrVideo || {})[o.ot]; // al técnico no se le muestra el tiempo que lleva (JT: que no se sienta controlado); sí el tiempo estimado que puso el supervisor
-  const cuerpo = est === 'enviada' ? `<div class="aviso p-i">La terminaste: está en manos del supervisor, que la revisa y la cierra (o te la devuelve con un motivo).</div>`
-  : est === 'nueva' || est === 'devuelta' ? `${est === 'devuelta' ? `<div class="aviso err"><b>Devuelta por el supervisor:</b> ${esc(o.st.motivo)}</div>` : ''}
+  const cuerpo = est === 'enviada' ? `<div class="aviso p-i">La terminaste: está en manos del supervisor, que la revisa y la cierra (o te la devuelve con un motivo).</div>${paraCorregir().corr.includes(o) ? `<button class="btn" data-a="recu-elegir" data-clase="corr" data-id="${esc(o.ot)}" data-eq="" data-nom="${esc('OT ' + o.ot + ' · ' + o.desc)}" style="width:100%;margin-top:10px">✏️ Me equivoqué: corregir esta OT</button>` : ''}`
+  : est === 'nueva' || est === 'devuelta' ? `${est === 'devuelta' ? `<div class="aviso err">${/^Para corregir: /.test(o.st.motivo) ? `<b>Para corregir:</b> ${esc(o.st.motivo.slice(15))}` : `<b>Devuelta por el supervisor:</b> ${esc(o.st.motivo)}`}</div>` : ''}
     ${(() => { const otra = corrOtraEnCurso(o.ot); return otra ? corrBloqueOtra(o, otra, 'inicio') : `<button class="big" data-a="corr-empezar" style="background:var(--ok)">▶ Empezar el trabajo</button>
     <p class="m" style="margin:6px 0 0">Tocalo cuando arrancás. Al terminar, cargás qué hiciste y tocás Terminada.</p>`; })()}`
   : est === 'pausa' ? (() => { const q = corrPausaCola(o.ot), mia = q ? q.ev === 'pausa' : String((o.st || {}).pausaPor || '').indexOf('TEC:') === 0, mot = q ? q.motivo : (o.st || {}).pausaMot;
@@ -1855,6 +1914,7 @@ function vCorrOt(){
   : `<p style="margin:0"><span class="pill p-ok">En curso</span></p>
     <label class="f">Qué hiciste<textarea id="corr-com" rows="3" maxlength="1000" placeholder="Ej.: se cambió el tubo y se probó el encendido">${esc((E.corrCom || {})[o.ot] || '')}</textarea></label>
     <div style="font-size:14px;color:var(--muted);margin:10px 0 4px">Fotos (opcional, hasta 2): sacalas ahora o elegí de la galería</div>
+    ${!fotos.length && o.st && o.st.foto ? '<p class="m" style="margin:0 0 6px">Las fotos que ya mandaste quedan. Si sacás otra, reemplaza a la anterior.</p>' : ''}
     ${fotos.length ? `<div style="display:flex;gap:8px;margin-bottom:8px">${fotos.map((f, i) => `<div style="position:relative;flex:1;max-width:48%"><img src="${f}" alt="Foto ${i + 1}" style="width:100%;max-height:160px;object-fit:cover;border-radius:9px;border:1px solid var(--line)">
       <button class="btn" data-a="corr-foto-quitar" data-i="${i}" style="position:absolute;top:4px;right:4px;min-height:32px;padding:0 10px;background:rgba(255,255,255,.92)">✕</button></div>`).join('')}</div>` : ''}
     ${fotos.length < 2 ? `<div style="display:flex;gap:8px"><label class="btn" style="flex:1;display:flex;align-items:center;justify-content:center;gap:6px">📷 ${fotos.length ? 'Sacar otra' : 'Sacar foto'}<input id="corr-foto" type="file" accept="image/*" capture="environment" hidden></label>
@@ -1902,7 +1962,8 @@ function ptFallaIr(i, quieto){
 }
 async function corrEmpezar(){
   if (corrOtraEnCurso(E.corrOt)){ dibujar(); return; } // una OT a la vez
-  const ot = E.corrOt, ts = ahoraIso();
+  const ot = E.corrOt, ts = ahoraIso(), o0 = CORR().find(x => x.ot === ot) || {};
+  if ((o0.st || {}).estado === 'devuelta' && o0.st.com && !(E.corrCom || {})[ot]){ (E.corrCom = E.corrCom || {})[ot] = o0.st.com; corrGuardar(true); } // lo que había escrito, para corregirlo
   E.reloj[ot] = { inicio: ts }; await DB.set('reloj', E.reloj);
   await DB.encolar({ uid: nuevoUid(), ts, tipo: 'CORR', ev: 'inicio', ot, tec: E.sesion.id });
   E.cola = await DB.cola(); E.msg = ''; dibujar(); sincronizar();
@@ -2190,7 +2251,7 @@ function chipsAlElegido(){ document.querySelectorAll('.chips').forEach(ch => { c
 function dibujar(){
   const app = document.getElementById('app'), antes = E.pantallaDibujada;
   if (E.qr && E.pantalla === 'inicio' && E.sesion){ if (esTec()){ E.pantalla = 'historial'; setTimeout(cargarHistorial, 0); } else { E.qr = null; E.msg = 'Ese QR es para la app de los técnicos (celular).'; } }
-  const v = { vincular: vVincular, 'vincular-tec': vVincularTec, login: vLogin, inicio: vInicio, superv: vSuperv, corr: vCorr, corrOt: vCorrOt, corrSup: vCorrSup, prevSup: vPrevSup, corrSupOt: vCorrSupOt, historial: vHistorial, hbuscar: vHBuscar, entregar: vEntregar, escanear: vEscanear, buscar: vBuscar, mgLote: vMgLote, control: vControl, ot: vOt }[E.pantalla];
+  const v = { vincular: vVincular, 'vincular-tec': vVincularTec, login: vLogin, inicio: vInicio, superv: vSuperv, corr: vCorr, corrOt: vCorrOt, corrSup: vCorrSup, prevSup: vPrevSup, corrSupOt: vCorrSupOt, corregir: vCorregir, historial: vHistorial, hbuscar: vHBuscar, entregar: vEntregar, escanear: vEscanear, buscar: vBuscar, mgLote: vMgLote, control: vControl, ot: vOt }[E.pantalla];
   if (!v){ app.innerHTML = '<main><p class="o">Cargando…</p></main>'; return; }
   // No redibujar mientras se escribe en un campo de texto (se perdería el foco)
   const foco = document.activeElement && document.activeElement.id;
@@ -2278,6 +2339,10 @@ document.addEventListener('click', async ev => {
   if (a === 'corr-ir'){ E.corrOt = t.dataset.ot; E.ptFallaI = 0; E.corrPausando = ''; dibujar(); window.scrollTo(0, 0); return; }
   if (a === 'sup-curso'){ supAccion(t.dataset.acc, t.dataset.ot); return; }
   if (a === 'corr-terminar'){ corrTerminar(); return; }
+  if (a === 'recu-lista'){ E.recu = null; E.recuMot = ''; E.pantalla = 'corregir'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
+  if (a === 'recu-elegir'){ E.recu = { clase: t.dataset.clase, id: t.dataset.id, eq: t.dataset.eq, nom: t.dataset.nom }; E.recuMot = ''; E.pantalla = 'corregir'; E.msg = ''; dibujar(); window.scrollTo(0, 0); return; }
+  if (a === 'recu-no'){ E.recu = null; E.recuMot = ''; E.msg = ''; dibujar(); return; }
+  if (a === 'recu-ok'){ recuPedir(); return; }
   if (a === 'corr-pausar'){ E.corrPausando = E.corrOt; E.corrPausaMot = ''; dibujar(); setTimeout(() => { const x = document.getElementById('corr-pausa-mot'); if (x){ x.focus(); x.scrollIntoView({ block: 'center' }); } }, 50); return; }
   if (a === 'corr-pausa-no'){ E.corrPausando = ''; E.corrPausaMot = ''; dibujar(); return; }
   if (a === 'corr-pausa-ok'){ corrPausa('pausa'); return; }
@@ -2446,6 +2511,7 @@ document.addEventListener('input', ev => {
   if (el.id === 'otra-obs'){ E.otraTxt = el.value; const k = document.getElementById('otra-ok'); if (k) k.disabled = !el.value.trim(); return; }
   if (el.id === 'corr-com'){ (E.corrCom = E.corrCom || {})[E.corrOt] = el.value; corrGuardar(); return; }
   if (el.id === 'sup-min'){ (E.supMin = E.supMin || {})[E.supOt] = el.value; el.classList.toggle('falta', !String(el.value).trim()); return; }
+  if (el.id === 'recu-mot'){ E.recuMot = el.value; const b = document.getElementById('recu-ok'); if (b) b.disabled = !el.value.trim() || !E.online; return; }
   if (el.id === 'corr-pausa-mot'){ E.corrPausaMot = el.value; const b = document.getElementById('corr-pausa-ok'); if (b) b.disabled = !el.value.trim(); return; } // sin motivo, no se puede pausar
   if (el.id === 'eq-obs'){ const b = borrador(E.ot.id); (b.obsEq = b.obsEq || {})[E.ot.parte + '|' + E.ot.eq] = el.value; guardarBorrador(); return; }
   if (el.id === 'ent-motivo'){ E.entMotivo = el.value; const b = document.querySelector('[data-a="entregar-ok"]'); if (b) b.disabled = el.value.trim().length < 3 || !E.online; return; }
