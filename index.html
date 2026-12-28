@@ -87,6 +87,8 @@ label.f input,label.f select,label.f textarea{border:1px solid #b4c2bd;border-ra
 .foto{max-width:100%;max-height:180px;border-radius:9px}
 .foto-min{display:block;width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-top:10px;cursor:zoom-in;background:#eef2f0}
 .foto-ley{font-size:13px;color:var(--muted);margin-top:4px}
+.ref-fotos{display:flex;gap:8px;margin-top:8px}.ref-fotos img{flex:1;min-width:0;width:100%;height:200px;object-fit:cover;border-radius:10px;border:1px solid var(--line);background:#eef2f0;cursor:zoom-in}
+.ref-fotos.dos img{height:150px}.ref-sin{display:none;flex:1;min-height:90px;align-items:center;justify-content:center;text-align:center;padding:10px;border:1px dashed var(--line);border-radius:10px;font-size:14px;color:var(--muted)}
 #visor{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
 /* Video corto de la correctiva (17/11/2026): se graba dentro de la app, hasta 15 s */
 #grab{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column;color:#fff}
@@ -1933,7 +1935,7 @@ function vCorr(){
     : e === 'pausa' ? '<span class="pill p-w">Pausada</span>' : e === 'devuelta' ? '<span class="pill p-b">Devuelta</span>' : !E.vistas[o.ot] ? '<span class="pill p-b">NUEVA</span>' : ''; };
   return barra('🔧 Correctivos', 'Mis OT · ' + esc(E.tablet.ed), '<button data-a="corr-volver">‹ Carpetas</button>') + `<main>${aviso()}
   ${L.length ? L.map(o => `<button class="card" data-a="corr-ot" data-ot="${esc(o.ot)}" style="text-align:left;width:100%;cursor:pointer">
-    <div class="t"><b>OT ${esc(o.ot)}</b> ${critPill(o.crit)} ${pill(o)}</div>
+    <div class="t"><b>OT ${esc(o.ot)}</b> ${critPill(o.crit)} ${pill(o)}${(o.ref || []).length ? ' <span title="Tiene imagen de referencia" aria-label="Tiene imagen de referencia">📷</span>' : ''}</div>
     <div style="margin:4px 0">${esc(o.desc)}</div>
     <div class="m">${esc([o.ed, pisoTxt(o.piso), o.sector, o.eq].filter(Boolean).join(' · '))}${o.est ? ' · estimado ' + o.est + ' min' : ''}</div>
     <div class="m" style="margin-top:2px">📅 Ejecución: <b>${fIso(o.ejec) ? esc(fmtD(fIso(o.ejec))) : 'sin fecha'}</b>${o.asigPor ? ` · 👤 Asignó: <b>${esc(o.asigPor)}</b>` : ''}</div>
@@ -1977,7 +1979,7 @@ function vCorrOt(){
     : `<button class="btn" data-a="corr-pausar" style="width:100%;margin-top:10px">⏸ Pausar</button>`}
     <p class="m" style="margin:0">Terminada no cierra la OT: va al supervisor para que la revise. Sin señal, se envía sola cuando vuelve.</p>`;
   return barra('OT ' + esc(o.ot), esc(o.ed), '<button data-a="corr-lista">‹ Correctivos</button>') + `<main>${aviso()}
-  <div class="card"><div class="t" style="font-size:17px">${esc(o.desc)}</div>
+  ${vRef(o)}<div class="card"><div class="t" style="font-size:17px">${esc(o.desc)}</div>
     <div class="kv" style="margin-top:8px">${[['Criticidad', critPill(o.crit) || '–'], ['Instalación', esc(o.inst)], ['Familia', esc(o.fam)], ['Lugar', esc([pisoTxt(o.piso), o.sector].filter(Boolean).join(' · '))],
       ['Equipo', esc(o.eq)], ['Tarea', esc(o.adic)], ['Asignó', esc(o.asigPor)], ['Con', esc((o.con || []).join(', '))], ['Tiempo estimado', o.est ? o.est + ' min' : ''], ['Ejecución', fIso(o.ejec) ? esc(fmtD(fIso(o.ejec))) : '']].filter(x => x[1]).map(([k, v]) => `<span>${k}</span><b>${v}</b>`).join('')}</div>
     ${o.eq || o.piso ? `<button class="btn h-eq" data-a="h-equipo" data-q="${esc(o.eq || '')}" data-piso="${esc(o.piso || '')}" data-ed="${esc(o.ed || '')}" data-inst="${o.eq ? '' : esc(o.inst || '')}" data-volver="corrOt" style="margin-top:10px">🔎 Ver historial de ${o.eq ? 'este equipo' : 'este piso'}</button>` : ''}</div>
@@ -2232,6 +2234,10 @@ function vCorrSup(){
 // Foto dentro de la OT: chica, y al tocarla a pantalla completa con zoom (JT, 16/11/2026). Las de Drive se ven por su miniatura grande.
 const fotoSrc = u => { const id = (String(u || '').match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([-\w]{20,})/) || [])[1]; return id ? 'https://drive.google.com/thumbnail?id=' + id + '&sz=w2000' : String(u || ''); };
 const fotoMin = u => u ? `<img class="foto-min" src="${esc(fotoSrc(u))}" alt="Foto del técnico" data-a="foto-ver" data-src="${esc(fotoSrc(u))}" loading="lazy"><div class="foto-ley">👆 Tocá la foto para verla grande</div>` : '';
+// Imagen de referencia que cargó el supervisor en la OT (JT, 28/12/2026): arriba de todo, aparte de las fotos del técnico
+const vRef = o => (o.ref || []).length ? `<div class="card" style="border-left:6px solid #0064d9"><div class="t" style="font-size:16px">📷 Referencia del supervisor</div>
+  <div class="ref-fotos${o.ref.length > 1 ? ' dos' : ''}">${o.ref.map((u, i) => `<img src="${esc(fotoSrc(u))}" alt="Referencia del supervisor ${i + 1}" data-a="foto-ver" data-src="${esc(fotoSrc(u))}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'"><div class="ref-sin">Sin señal: la imagen aparece cuando vuelve la conexión.</div>`).join('')}</div>
+  <div class="foto-ley">👆 Tocá la imagen para verla grande</div></div>` : '';
 function abrirVisor(src){
   cerrarVisor(); const d = document.createElement('div'); d.id = 'visor';
   d.innerHTML = `<div class="vb"><span>Foto</span><span><button data-a="visor-zoom">🔍 Acercar</button><button data-a="visor-cerrar">✕ Cerrar</button></span></div><div class="vz"><img src="${esc(src)}" alt="Foto"></div>`;
@@ -2266,6 +2272,7 @@ function vCorrSupOt(){
   const st = o.st, d = o.est ? st.min - o.est : 0;
   return barra('OT ' + esc(o.ot), 'Para cerrar', '<button data-a="sup-lista">‹ Supervisor</button>') + `<main>${aviso()}
   <div class="card"><div class="t" style="font-size:17px">${esc(o.desc)}</div><div class="m">${esc([o.ed, pisoTxt(o.piso), o.eq].filter(Boolean).join(' · '))} · ${critPill(o.crit)}</div></div>
+  ${vRef(o)}
   <div class="card"><div class="kv">${(() => { const q = supCuando(o); return [['Técnico', esc(st.tec)],
     ['Hecha', `${esc(q.hecha)}${st.inicio ? ` · de ${esc(st.inicio.slice(11, 16))} a ${esc(String(st.fin).slice(11, 16))}` : ''} ${q.pill}${q.lleg ? `<br><span style="font-weight:400;color:#5f6b68">${esc(q.lleg)}</span>` : ''}`],
     ['Asignada para', q.asig ? esc(q.asig.slice(8, 10) + '/' + q.asig.slice(5, 7)) : '–'],
