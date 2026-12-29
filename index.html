@@ -173,6 +173,8 @@ body.plano-full .pf-barra{display:flex;position:fixed;top:8px;right:8px;z-index:
 .med{display:flex;gap:6px;margin-top:6px}.med label{flex:1;display:flex;flex-direction:column;font-size:12px;color:var(--muted)}
 .med input{border:1px solid #b4c2bd;border-radius:9px;padding:8px;min-height:44px;font-size:16px;width:100%}
 .sn button:disabled{opacity:.6}
+.ops-t{display:flex;gap:8px;margin-top:8px}.ops-t button{flex:1 1 0;min-width:0;min-height:48px;padding:6px 4px;font-size:15px;font-weight:700;border-radius:9px;border:1px solid #b4c2bd;background:#fff}
+.ops-t button.bien[aria-pressed=true]{background:var(--pri);color:#fff;border-color:var(--pri)}.ops-t button.mal[aria-pressed=true]{background:var(--bad);color:#fff;border-color:var(--bad)}
 main>*{flex:none}
 :focus-visible{outline:3px solid #e2bf00;outline-offset:2px}
 </style>
@@ -1181,7 +1183,7 @@ const esTec = () => !!(E.tablet && E.tablet.tipo === 'cel');
 const T_ = () => (E.cat && E.cat.termo) || { ots: [], rutinas: {}, abiertas: {} };
 // Recorrida diaria: solo la de hoy (JT, 09/12/2026). La de un día que pasó ya no aplica y no se muestra, aunque el celular
 // no haya tenido señal para bajar la lista nueva (el servidor tampoco la manda)
-const otVigente = o => { const m = String(o.id || '').match(/\|RG-[^|]*\|(\d{4}-\d{2}-\d{2})$/); return !m || m[1] === hoyIso() || !!o.dev; }; // la devuelta para corregir se ve aunque sea de otro día
+const otVigente = o => { const m = String(o.id || '').match(/\|R[GD]-[^|]*\|(\d{4}-\d{2}-\d{2})$/); return !m || m[1] === hoyIso() || !!o.dev; }; // la devuelta para corregir se ve aunque sea de otro día
 // Mensuales siempre; las especiales, semestrales y anuales solo si el plan las marca esa semana para ese equipo
 // (ot.tipos: amarillo E, azul S, naranja A, lo calcula el servidor con el color del plan). Sin dato, la regla de antes.
 const tocaTarea = (ru, ot, tipo) => it => { const f = Number(it.frec) || 30; if (ru.sem || f <= 31) return true; if (!tipo) return ot.anual || f < 360; if (ot.anual || tipo === 'A') return true; return f >= 330 ? false : f >= 170 ? tipo === 'S' : tipo === 'E'; };
@@ -1204,6 +1206,9 @@ function tareaLista(v, it){
   if (!it.med) return true;
   return it.rst ? ['r', 's', 't'].every(c => String(v[c] || '').trim()) : !!String(v.val || '').trim();
 }
+// Tarea con respuestas a elegir (JT, 29/12/2026: color del agua, ¿queda producto?): la primera es la correcta (✔); cualquier otra va
+// como observación (✖) con ese texto y le llega al supervisor en la bandeja
+const opciones = (it, k, v) => `<div class="ops-t">${it.op.map((x, i) => `<button type="button" class="${i ? 'mal' : 'bien'}" data-a="tr-op" data-k="${k}" data-e="${i ? 'no' : 'si'}" data-v="${esc(x)}" aria-pressed="${!!v.e && v.obs === x}">${esc(x)}</button>`).join('')}</div>`;
 const borrador = id => (E.borr[id] = E.borr[id] || { resp: {}, obs: '' });
 // Orden del recorrido de los grupos (JT, 11/12/2026: "después del 4SS se tendría que ir al 2SS"): def.orden dice en qué orden se
 // recorren; lo cargado se sigue guardando por la posición de cada grupo (pi), que no cambia.
@@ -1472,9 +1477,9 @@ function vOt(){
       const k = claveT(c.parte, c.eq, it.id), v = b.resp[k] || {}, abierta = ab[o.rutina + '|' + (e.nombre || e.cod) + '|' + c.parte + '.' + it.id];
       if (it.plano){ html += vPlano(it, k, v); return; }
       html += `<div class="it2"><div class="fila"><span>${esc(it.t)}${frecTag(it.frec)}${it.nota ? `<br><span class="m">${esc(it.nota)}</span>` : ''}${it.max && parseFloat(String(v.val || '').replace(',', '.')) > it.max ? `<br><span class="pill p-b">Supera ${it.max} ${esc(it.u || '')}</span>` : ''}${abierta ? `<br><span class="pill p-w">Ya informado: ${esc(abierta)}</span>` : ''}</span>
-        <span class="sn"><button class="si" data-a="tr" data-k="${k}" data-v="si" aria-pressed="${v.e === 'si'}" aria-label="Sin observación">✔</button><button class="no" data-a="tr" data-k="${k}" data-v="no" aria-pressed="${v.e === 'no'}" aria-label="Con observación">✖</button><button class="nc" data-a="tr" data-k="${k}" data-v="nc" aria-pressed="${v.e === 'nc'}" aria-label="No aplica: la tarea no existe en este equipo">N/A</button></span></div>
+        ${it.op ? '</div>' + opciones(it, k, v) + '<div hidden>' : ''}<span class="sn"><button class="si" data-a="tr" data-k="${k}" data-v="si" aria-pressed="${v.e === 'si'}" aria-label="Sin observación">✔</button><button class="no" data-a="tr" data-k="${k}" data-v="no" aria-pressed="${v.e === 'no'}" aria-label="Con observación">✖</button><button class="nc" data-a="tr" data-k="${k}" data-v="nc" aria-pressed="${v.e === 'nc'}" aria-label="No aplica: la tarea no existe en este equipo">N/A</button></span></div>
         ${it.med && v.e !== 'nc' ? `<div class="med">${(it.rst ? ['r', 's', 't'] : ['val']).map((f, i) => `<label>${f === 'val' ? (it.u ? 'Valor (' + esc(it.u) + ')' : 'Valor') : esc((it.rot || ['R', 'S', 'T'])[i])}<input inputmode="decimal" data-tk="${k}" data-f="${f}" value="${esc(v[f] || '')}"></label>`).join('')}</div>` : ''}
-        ${v.e === 'no' || v.e === 'nc' ? `<textarea data-tk="${k}" data-f="obs" rows="2" maxlength="300" placeholder="${v.e === 'nc' ? '¿Por qué no aplica? (opcional, ej.: tiene un solo motor)' : '¿Qué observaste? (obligatorio)'}">${esc(v.obs || '')}</textarea>` : ''}${conFoto ? fotosTarea(k, v) : ''}</div>`;
+        ${!it.op && (v.e === 'no' || v.e === 'nc') ? `<textarea data-tk="${k}" data-f="obs" rows="2" maxlength="300" placeholder="${v.e === 'nc' ? '¿Por qué no aplica? (opcional, ej.: tiene un solo motor)' : '¿Qué observaste? (obligatorio)'}">${esc(v.obs || '')}</textarea>` : ''}${conFoto || it.foto ? fotosTarea(k, v) : ''}</div>`;
     });
   });
   const exc = ((e || {}).excluir) || [], anuales = ru.sem || o.anual ? [] : p.secciones.flatMap(s => s.items).filter(it => it.frec >= 360 && exc.indexOf(it.id) < 0);
@@ -2454,6 +2459,9 @@ document.addEventListener('click', async ev => {
     if (v.e === t.dataset.v) delete v.e; else v.e = t.dataset.v;
     E.msg = ''; guardarBorrador(); dibujar(); return;
   }
+  if (a === 'tr-op'){ const r = borrador(E.ot.id).resp, v = r[t.dataset.k] = r[t.dataset.k] || {};
+    if (v.e && v.obs === t.dataset.v){ delete v.e; delete v.obs; } else { v.e = t.dataset.e; v.obs = t.dataset.v; }
+    E.msg = ''; guardarBorrador(); dibujar(); return; }
   if (a === 'pt'){ ptAbrir(t.dataset.k, +t.dataset.i); return; }
   if (a === 'pt-ir'){ ptIr(t.dataset.k, +t.dataset.i); return; }
   if (a === 'pt-sig'){ const it = ptTarea(t.dataset.k), v = borrador(E.ot.id).resp[t.dataset.k] || {}, i = it.plano.pts.findIndex((q, j) => !(v.pts || {})[j]); if (i < 0){ toast('Ya están todos marcados'); return; } ptIr(t.dataset.k, i); return; }
@@ -2473,7 +2481,7 @@ document.addEventListener('click', async ev => {
     return; }
   if (a === 'todo-ok'){
     const o = T_().ots.find(x => x.id === E.ot.id), ru = T_().rutinas[o.rutina], r = borrador(o.id).resp;
-    ru.def.partes[E.ot.parte].secciones.forEach(s => s.items.filter(tocaEq(ru, o, E.ot.parte, E.ot.eq)).filter(it => !it.plano).forEach(it => { const k = claveT(E.ot.parte, E.ot.eq, it.id); r[k] = Object.assign(r[k] || {}, { e: (r[k] || {}).e || 'si' }); }));
+    ru.def.partes[E.ot.parte].secciones.forEach(s => s.items.filter(tocaEq(ru, o, E.ot.parte, E.ot.eq)).filter(it => !it.plano && !it.op).forEach(it => { const k = claveT(E.ot.parte, E.ot.eq, it.id); r[k] = Object.assign(r[k] || {}, { e: (r[k] || {}).e || 'si' }); }));
     guardarBorrador(); dibujar(); return;
   }
   if (a === 'todo-borrar'){
